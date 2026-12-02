@@ -1,5 +1,8 @@
 import os
+import json
 import sqlite3
+import threading
+import urllib.request
 from pathlib import Path
 from uuid import uuid4
 from contextlib import contextmanager
@@ -22,7 +25,7 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 # Kafka Producer
-from events import publish_event
+from events import publish_event, TOPIC as KAFKA_TOPIC
 
 SECRET_KEY = os.getenv("AUTH_JWT_SECRET")
 
@@ -32,9 +35,30 @@ if not SECRET_KEY or len(SECRET_KEY) < 32:
     )
 
 ALGORITHM = "HS256"
-TOKEN_DURATION_HOURS = 8
 
-DB_PATH = BASE_DIR / "auth.db"
+# Externalized Configuration (LAB 5 - Q6) :
+# toutes les valeurs susceptibles de changer viennent de
+# l'environnement (.env), avec des valeurs par defaut locales.
+TOKEN_DURATION_HOURS = int(os.getenv("AUTH_TOKEN_HOURS", "8"))
+
+DB_PATH = Path(os.getenv("AUTH_DB_PATH", str(BASE_DIR / "auth.db")))
+
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "AUTH_CORS_ORIGINS",
+        "http://localhost:5173,http://localhost:5174"
+    ).split(",")
+    if origin.strip()
+]
+
+# Service Discovery (LAB 5) : auto-enregistrement optionnel
+# aupres du Service Registry du Gateway. Desactive si
+# REGISTRY_URL n'est pas defini (enregistrement manuel possible
+# via POST /registry/register).
+REGISTRY_URL = os.getenv("REGISTRY_URL", "").rstrip("/")
+SERVICE_NAME = os.getenv("SERVICE_NAME", "auth-service")
+SERVICE_ADDRESS = os.getenv("SERVICE_ADDRESS", "").rstrip("/")
 
 app = FastAPI(
     title="MSOA - Authentication Microservice",
@@ -50,10 +74,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174"
-    ],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]
@@ -103,6 +124,43 @@ def init_database():
 
 
 init_database()
+
+
+def register_in_registry():
+    """Self-registration : AUTH declare son nom logique et son
+    adresse actuelle au Service Registry du Gateway.
+    Un echec n'empeche jamais AUTH de demarrer."""
+    if not REGISTRY_URL or not SERVICE_ADDRESS:
+        return
+
+    body = json.dumps({
+        "name": SERVICE_NAME,
+        "address": SERVICE_ADDRESS
+    }).encode("utf-8")
+
+    request = urllib.request.Request(
+        f"{REGISTRY_URL}/registry/register",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            print(
+                f"Registered '{SERVICE_NAME}' -> {SERVICE_ADDRESS} "
+                f"(HTTP {response.status})"
+            )
+    except Exception as e:
+        print(f"Service Registry unreachable ({REGISTRY_URL}): {e}")
+
+
+@app.on_event("startup")
+def on_startup():
+    threading.Thread(
+        target=register_in_registry,
+        daemon=True
+    ).start()
 
 # ======================================
 # 4. MODELES DE DONNEES
@@ -407,5 +465,5 @@ def home(request: Request):
             "REST",
             "Kafka Event Streaming"
         ],
-        "kafka_topic": "auth-events"
+        "kafka_topic": KAFKA_TOPIC
     }

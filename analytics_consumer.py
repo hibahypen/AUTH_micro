@@ -1,5 +1,6 @@
 
 import json
+import os
 import sys
 
 from confluent_kafka import Consumer
@@ -10,13 +11,15 @@ group_id = (
 )
 
 consumer = Consumer({
-    "bootstrap.servers": "localhost:9092",
+    "bootstrap.servers": os.getenv(
+        "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
+    ),
     "group.id": group_id,
     "auto.offset.reset": "earliest",
     "enable.auto.commit": False
 })
 
-consumer.subscribe(["auth-events"])
+consumer.subscribe([os.getenv("AUTH_KAFKA_TOPIC", "auth-events")])
 
 print(f"Analytics Consumer started: {group_id}")
 print("Waiting for authentication events...\n")

@@ -9,7 +9,7 @@ from confluent_kafka import Producer
 
 logger = logging.getLogger(__name__)
 
-TOPIC = "auth-events"
+TOPIC = os.getenv("AUTH_KAFKA_TOPIC", "auth-events")
 
 producer = Producer({
     "bootstrap.servers": os.getenv(

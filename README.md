@@ -64,3 +64,20 @@ Le frontend utilise les API REST pour les opérations d'authentification et tran
 ## Tests
 
 Les scénarios à vérifier sont l'inscription, la connexion, la récupération du profil, la déconnexion, le refus des identifiants incorrects et le refus des emails déjà enregistrés.
+
+
+## LAB 4 — Kafka Event Streaming
+
+- `events.py` : le Producer `confluent-kafka` publie `UserRegistered`, `UserLoggedIn` et `UserLoggedOut` sur le topic `auth-events` (3 partitions, rétention 7 jours).
+- `analytics_consumer.py` : Consumer de démonstration avec commit manuel des offsets et replay par un nouveau groupe.
+
+## LAB 5 — API Gateway et Service Discovery
+
+- `gateway/` : Gateway personnel de test avec routage statique. Il n'est pas utilisé dans l'architecture finale : le Gateway commun se trouve dans `gateway-service` du dépôt collectif `msoa-ecommerce-backend`.
+- AUTH est intégré au Gateway collectif et à son Service Registry sous le nom `auth-service`. Via le Gateway, les URL prennent la forme `/auth/api/auth/...` ; le contrat REST d'AUTH ne change pas.
+- Externalized Configuration : JWT, durée du token, base de données, CORS, Kafka et adresse du Registry sont lus depuis `.env` (voir `.env.example`). L'auto-enregistrement au Registry est optionnel (`REGISTRY_URL`, `SERVICE_ADDRESS`).
+- Résultats (`tests/`) :
+  - 23 tests OK sur 23 via le Gateway : register, login, me, logout ;
+  - relocalisation d'AUTH de `8087` vers `9191` sans modifier le Gateway ;
+  - HTTP 503 quand AUTH n'est pas enregistré ;
+  - événements Kafka publiés puis relus.

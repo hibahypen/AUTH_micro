@@ -1,0 +1,65 @@
+=== LAB 5 - AUTH via Gateway collectif - Wed Dec  2 18:31:10     2026 ===
+Gateway: http://localhost:8000 | AUTH: 8087 puis 9191
+
+--- 1. AUTH pas encore enregistre ---
+[OK]   GET /auth/api/auth/me sans enregistrement -> HTTP 503
+       {"error":"service_unavailable","message":"Service 'auth-service' non enregistré"}
+
+--- 2. Enregistrement dans le Service Registry ---
+[OK]   POST /registry/register auth-service -> HTTP 201
+       {"message":"Service 'auth-service' enregistré","name":"auth-service","address":"http://localhost:8087"}
+[OK]   GET /registry/services -> HTTP 200
+       {"auth-service":"http://localhost:8087"}
+
+--- 3. Endpoints AUTH via le Gateway (et comparaison directe) ---
+[OK]   REGISTER via Gateway -> HTTP 201
+       {"id":"f9a02238-f4af-47bc-a0c6-21439b0f695b","name":"Lab5 Test","email":"lab5_1796236275@example.com","role":"CUSTOMER"}
+[OK]   REGISTER doublon via Gateway -> HTTP 409
+       {"message":"Email already registered"}
+[OK]   LOGIN via Gateway -> HTTP 200
+       {"user":{"id":"f9a02238-f4af-47bc-a0c6-21439b0f695b","name":"Lab5 Test","email":"lab5_1796236275@example.com","role":"CUSTOMER"},"token":"<JWT masque>"}
+[OK]   LOGIN mauvais mot de passe via Gateway -> HTTP 401
+       {"message":"Invalid email or password"}
+[OK]   ME direct (port 8087) -> HTTP 200
+       {"id":"f9a02238-f4af-47bc-a0c6-21439b0f695b","name":"Lab5 Test","email":"lab5_1796236275@example.com","role":"CUSTOMER"}
+[OK]   ME via Gateway (header Authorization transmis) -> HTTP 200
+       {"id":"f9a02238-f4af-47bc-a0c6-21439b0f695b","name":"Lab5 Test","email":"lab5_1796236275@example.com","role":"CUSTOMER"}
+[OK]   Reponse directe == reponse via Gateway
+[OK]   ME sans token direct -> HTTP 401
+       {"message":"Authentication required"}
+[OK]   ME sans token via Gateway -> HTTP 401
+       {"message":"Authentication required"}
+
+--- 4. Relocalisation d'AUTH : 8087 -> 9191 ---
+[OK]   Gateway avec ancienne adresse (AUTH arrete) -> HTTP 503
+       {"error":"service_unavailable","message":"Service 'auth-service' injoignable à http://localhost:8087"}
+[OK]   POST /registry/register nouvelle adresse -> HTTP 200
+       {"message":"Service 'auth-service' mis à jour","name":"auth-service","address":"http://localhost:9191"}
+[OK]   GET /registry/services -> HTTP 200
+       {"auth-service":"http://localhost:9191"}
+[OK]   ME via Gateway, meme URL publique, AUTH sur 9191 -> HTTP 200
+       {"id":"f9a02238-f4af-47bc-a0c6-21439b0f695b","name":"Lab5 Test","email":"lab5_1796236275@example.com","role":"CUSTOMER"}
+[OK]   Root AUTH via Gateway (port reel) -> HTTP 200
+       {"service":"MSOA Authentication Service","status":"running","port":9191,"communication":["REST","Kafka Event Streaming"],"kafka_topic":"auth-events"}
+
+--- 5. LOGOUT via Gateway ---
+[OK]   LOGOUT via Gateway -> HTTP 200
+       {"success":true}
+[OK]   ME avec token revoque via Gateway -> HTTP 401
+       {"message":"Token has been revoked"}
+
+--- 6. Service retire du Registry ---
+[OK]   DELETE /registry/services/auth-service -> HTTP 200
+       {"message":"Service 'auth-service' supprimé du registry"}
+[OK]   Requete AUTH via Gateway apres retrait -> HTTP 503
+       {"error":"service_unavailable","message":"Service 'auth-service' non enregistré"}
+[OK]   Re-enregistrement d'AUTH -> HTTP 201
+       {"message":"Service 'auth-service' enregistré","name":"auth-service","address":"http://localhost:9191"}
+[OK]   AUTH a nouveau joignable -> HTTP 401
+       {"message":"Authentication required"}
+
+=== RESULTAT : 23 OK / 0 FAIL ===
+Evenements Kafka attendus dans auth_server.log : UserRegistered, UserLoggedIn, UserLoggedOut
+Event published: UserRegistered | Partition: 0 | Offset: 0
+Event published: UserLoggedIn | Partition: 0 | Offset: 1
+Event published: UserLoggedOut | Partition: 0 | Offset: 2

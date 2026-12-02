@@ -1,0 +1,4 @@
+Topic auth-events : 3 evenements relus (replay)
+2026-12-02T18:31:17.198383+00:00 | UserRegistered  | user f9a02238-f4af-47bc-a0c6-21439b0f695b | partition 0 | offset 0
+2026-12-02T18:31:19.758685+00:00 | UserLoggedIn    | user f9a02238-f4af-47bc-a0c6-21439b0f695b | partition 0 | offset 1
+2026-12-02T18:31:34.904748+00:00 | UserLoggedOut   | user f9a02238-f4af-47bc-a0c6-21439b0f695b | partition 0 | offset 2
