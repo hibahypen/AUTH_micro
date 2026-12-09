@@ -2,6 +2,7 @@ import os
 import json
 import sqlite3
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from uuid import uuid4
@@ -126,13 +127,11 @@ def init_database():
 init_database()
 
 
-def register_in_registry():
-    """Self-registration : AUTH declare son nom logique et son
-    adresse actuelle au Service Registry du Gateway.
-    Un echec n'empeche jamais AUTH de demarrer."""
-    if not REGISTRY_URL or not SERVICE_ADDRESS:
-        return
+REGISTRY_RETRY_SECONDS = int(os.getenv("REGISTRY_RETRY_SECONDS", "3"))
+REGISTRY_HEARTBEAT_SECONDS = int(os.getenv("REGISTRY_HEARTBEAT_SECONDS", "30"))
 
+
+def register_once():
     body = json.dumps({
         "name": SERVICE_NAME,
         "address": SERVICE_ADDRESS
@@ -145,14 +144,43 @@ def register_in_registry():
         method="POST"
     )
 
-    try:
-        with urllib.request.urlopen(request, timeout=5) as response:
-            print(
-                f"Registered '{SERVICE_NAME}' -> {SERVICE_ADDRESS} "
-                f"(HTTP {response.status})"
-            )
-    except Exception as e:
-        print(f"Service Registry unreachable ({REGISTRY_URL}): {e}")
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return response.status
+
+
+def register_in_registry():
+    """Self-registration : AUTH declare son nom logique et son
+    adresse actuelle au Service Registry du Gateway.
+    - tant que le Gateway n'est pas joignable : nouvel essai toutes
+      les REGISTRY_RETRY_SECONDS secondes (ordre de demarrage des
+      conteneurs non garanti) ;
+    - ensuite : re-enregistrement toutes les REGISTRY_HEARTBEAT_SECONDS
+      secondes, car le Registry est en memoire et se vide si le
+      Gateway redemarre.
+    Un echec n'empeche jamais AUTH de fonctionner."""
+    if not REGISTRY_URL or not SERVICE_ADDRESS:
+        return
+
+    state = None  # None = debut, True = enregistre, False = injoignable
+
+    while True:
+        try:
+            status = register_once()
+            if state is not True:
+                print(
+                    f"Registered '{SERVICE_NAME}' -> {SERVICE_ADDRESS} "
+                    f"(HTTP {status})"
+                )
+            state = True
+            time.sleep(REGISTRY_HEARTBEAT_SECONDS)
+        except Exception as e:
+            if state is not False:
+                print(
+                    f"Service Registry unreachable ({REGISTRY_URL}), "
+                    f"retrying every {REGISTRY_RETRY_SECONDS}s: {e}"
+                )
+            state = False
+            time.sleep(REGISTRY_RETRY_SECONDS)
 
 
 @app.on_event("startup")

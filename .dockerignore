@@ -1,0 +1,23 @@
+# Secrets : jamais dans l'image (fournis au lancement)
+.env
+# Donnees locales : la base vit dans un volume
+auth.db
+auth.db-*
+*.db
+# Environnement virtuel local (Windows, inutilisable sous Linux)
+.venv/
+venv/
+# Fichiers generes
+__pycache__/
+*.pyc
+# Inutile a l'execution
+tests/
+test_lab5_auth.sh
+README.md
+.gitignore
+.gitattributes
+.dockerignore
+Dockerfile
+.git/
+gateway/
+API_CONTRACT_AUTH.md

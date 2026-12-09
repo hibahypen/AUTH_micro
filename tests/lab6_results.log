@@ -1,0 +1,50 @@
+=== LAB 6 - AUTH en conteneur - Wed Dec  9 10:10:52     2026 ===
+
+--- Build : docker build -t hibahypen1/auth-service:1.0 auth-service ---
+[OK]   Image construite
+       Taille : 231MB
+       Base : 
+       Contenu de /app : 
+[OK]   Ni .env, ni auth.db, ni .venv dans l'image
+       Utilisateur : appuser
+       EXPOSE : {"8081/tcp":{}}
+
+--- Run : docker run -d --name auth-test --network tp2_default -p 8087:8081 --env-file auth-service/.env -e KAFKA_BOOTSTRAP_SERVERS=kafka:19092 -v auth-data:/app/data hibahypen1/auth-service:1.0 ---
+[OK]   Conteneur demarre
+[OK]   GET / (service en conteneur) -> HTTP 200
+       {"service":"MSOA Authentication Service","status":"running","port":8087,"communication":["REST","Kafka Event Streaming"],"kafka_topic":"auth-events"}
+
+--- Endpoints REST dans le conteneur ---
+[OK]   REGISTER -> HTTP 201
+       {"id":"cd754a49-669d-4e47-8ebb-de516c08d7ad","name":"Lab6 Test","email":"lab6_1796811110@example.com","role":"CUSTOMER"}
+[OK]   REGISTER doublon -> HTTP 409
+       {"message":"Email already registered"}
+[OK]   LOGIN -> HTTP 200
+       {"user":{"id":"cd754a49-669d-4e47-8ebb-de516c08d7ad","name":"Lab6 Test","email":"lab6_1796811110@example.com","role":"CUSTOMER"},"token":"<JWT masque>"}
+[OK]   LOGIN mauvais mot de passe -> HTTP 401
+       {"message":"Invalid email or password"}
+[OK]   ME avec token -> HTTP 200
+       {"id":"cd754a49-669d-4e47-8ebb-de516c08d7ad","name":"Lab6 Test","email":"lab6_1796811110@example.com","role":"CUSTOMER"}
+[OK]   ME sans token -> HTTP 401
+       {"message":"Authentication required"}
+[OK]   LOGOUT -> HTTP 200
+       {"success":true}
+[OK]   ME token revoque -> HTTP 401
+       {"message":"Token has been revoked"}
+
+--- Kafka (conteneur kafka existant, kafka:19092) ---
+       Event published: UserRegistered | Partition: 0 | Offset: 3
+       Event published: UserLoggedIn | Partition: 0 | Offset: 4
+       Event published: UserLoggedOut | Partition: 0 | Offset: 5
+[OK]   UserRegistered, UserLoggedIn, UserLoggedOut publies
+
+--- Persistance : suppression puis recreation du conteneur (volume auth-data) ---
+[OK]   LOGIN apres recreation (utilisateur conserve) -> HTTP 200
+       {"user":{"id":"cd754a49-669d-4e47-8ebb-de516c08d7ad","name":"Lab6 Test","email":"lab6_1796811110@example.com","role":"CUSTOMER"},"token":"<JWT masque>"}
+[OK]   Token revoque toujours refuse -> HTTP 401
+       {"message":"Token has been revoked"}
+
+--- Publication : docker push hibahypen1/auth-service:1.0 ---
+[OK]   Image publiee : digest: sha256:0689a1c97a3efbaa91afaa5f8c30a295e226dc93ae3507ea73b0d79f523be290
+
+=== RESULTAT : 16 OK / 0 FAIL ===

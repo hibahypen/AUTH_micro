@@ -1,0 +1,94 @@
+=== LAB 6 - Docker Compose - Wed Dec  9 11:25:55     2026 ===
+
+--- docker compose config --quiet ---
+[OK]   compose.yaml valide
+       Services : kafka kafka-init catalog-service rabbitmq shipping-service orders-service api-gateway auth-service 
+
+--- Image AUTH retiree localement puis recuperee depuis Docker Hub ---
+ Image hibahypen1/auth-service:1.0 Pulling 
+ 3f83da6e081f Pulling fs layer 
+ 0b5b365a04bd Pulling fs layer 
+ f72b9635005a Pulling fs layer 
+ 9c018cb36623 Pulling fs layer 
+ 0b5b365a04bd Already exists 
+ 9c018cb36623 Already exists 
+ f72b9635005a Already exists 
+ 3f83da6e081f Already exists 
+ 9c018cb36623 Pull complete 
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f78be7835df7 Download complete 
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 1 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Extracting 2 s
+ f72b9635005a Pull complete 
+ 3f83da6e081f Pull complete 
+ 0b5b365a04bd Pull complete 
+ Image hibahypen1/auth-service:1.0 Pulled 
+[OK]   docker compose pull auth-service (hibahypen1/auth-service:1.0)
+
+--- docker compose up -d --pull missing (architecture complete) ---
+[OK]   Architecture complete demarree
+       SERVICE            STATUS                    PORTS
+       api-gateway        Up 44 seconds             0.0.0.0:8000->8080/tcp, [::]:8000->8080/tcp
+       auth-service       Up 4 seconds              8081/tcp
+       catalog-service    Up 4 seconds              8082/tcp
+       kafka              Up 44 seconds (healthy)   9092/tcp
+       orders-service     Up 3 seconds              0.0.0.0:8084->8084/tcp, [::]:8084->8084/tcp
+       rabbitmq           Up 44 seconds             0.0.0.0:15672->15672/tcp, [::]:15672->15672/tcp
+       shipping-service   Up 42 seconds             0.0.0.0:8086->8086/tcp, [::]:8086->8086/tcp
+
+--- Auto-enregistrement d'AUTH dans le Registry du Gateway ---
+[OK]   auth-service enregistre : {"auth-service":"http://auth-service:8081"}
+       Kafka-init : Exited (0) 25 seconds ago
+
+--- Endpoints AUTH via le Gateway (http://localhost:8000/auth/...) ---
+[OK]   REGISTER -> HTTP 201
+       {"id":"1b07f0b8-a148-4eaf-b8b5-e67ed8ab43ec","name":"Compose Test","email":"compose_1796815638@example.com","role":"CUSTOMER"}
+[OK]   LOGIN -> HTTP 200
+       {"user":{"id":"1b07f0b8-a148-4eaf-b8b5-e67ed8ab43ec","name":"Compose Test","email":"compose_1796815638@example.com","role":"CUSTOMER"},"token":"<JWT masque>"}
+[OK]   ME -> HTTP 200
+       {"id":"1b07f0b8-a148-4eaf-b8b5-e67ed8ab43ec","name":"Compose Test","email":"compose_1796815638@example.com","role":"CUSTOMER"}
+[OK]   LOGOUT -> HTTP 200
+       {"success":true}
+[OK]   ME token revoque -> HTTP 401
+       {"message":"Token has been revoked"}
+[OK]   AUTH non publie sur l'hote (acces uniquement via le Gateway)
+
+--- Kafka (kafka:9092 dans le reseau Compose) ---
+       "event_type": "UserLoggedIn"
+       "event_type": "UserLoggedOut"
+       "event_type": "UserLoggedIn"
+       "event_type": "UserLoggedIn"
+       "event_type": "UserRegistered"
+       "event_type": "UserLoggedIn"
+       "event_type": "UserLoggedOut"
+[OK]   7 evenements AUTH relus (replay)
+       Topic: auth-events	TopicId: WmCFPJuJQdiO3Z9wa1n5_A	PartitionCount: 3	ReplicationFactor: 1	Configs: 
+
+--- Redemarrage du Gateway (registry en memoire) ---
+       Registry juste apres redemarrage : {}
+[OK]   AUTH s'est re-enregistre automatiquement
+
+--- Persistance : docker compose down puis up (volumes conserves) ---
+       Volumes : msoa-ecommerce-backend_auth_data msoa-ecommerce-backend_kafka_data 
+[OK]   LOGIN apres recreation des conteneurs -> HTTP 200
+       {"user":{"id":"1b07f0b8-a148-4eaf-b8b5-e67ed8ab43ec","name":"Compose Test","email":"compose_1796815638@example.com","role":"CUSTOMER"},"token":"<JWT masque>"}
+[OK]   Token revoque toujours refuse -> HTTP 401
+       {"message":"Token has been revoked"}
+[OK]   Evenements Kafka conserves apres recreation (8)
+
+=== RESULTAT : 15 OK / 0 FAIL ===
