@@ -1,0 +1,22 @@
+
+===== Q4b - Deployments, Pods, Services =====
+$ kubectl get deployments
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+auth-service   3/3     3            3           7h37m
+nginx-lb       1/1     1            1           7h33m
+$ kubectl get pods -o wide
+NAME                            READY   STATUS        RESTARTS      AGE     IP            NODE                    NOMINATED NODE   READINESS GATES
+auth-service-74f7cdff6-57kd6    1/1     Running       0             10s     10.244.0.9    desktop-control-plane   <none>           <none>
+auth-service-74f7cdff6-92tmq    1/1     Running       0             2s      10.244.0.11   desktop-control-plane   <none>           <none>
+auth-service-74f7cdff6-9x58c    1/1     Running       0             9s      10.244.0.10   desktop-control-plane   <none>           <none>
+auth-service-848c574b59-gk8tw   0/1     Completed     1 (38s ago)   7h37m   10.244.0.5    desktop-control-plane   <none>           <none>
+auth-service-848c574b59-hrnfk   1/1     Terminating   2 (38s ago)   7h30m   10.244.0.8    desktop-control-plane   <none>           <none>
+nginx-lb-5b49bf5b45-gqkvf       1/1     Running       2 (38s ago)   7h33m   10.244.0.6    desktop-control-plane   <none>           <none>
+$ kubectl get services
+NAME           TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE
+auth-service   ClusterIP   10.96.242.18   <none>        8081/TCP       7h37m
+kubernetes     ClusterIP   10.96.0.1      <none>        443/TCP        7h46m
+nginx-lb       NodePort    10.96.87.212   <none>        80:30080/TCP   7h33m
+
+===== Q4c - Replicas desires / prets =====
+desired=3 ready=3 available=3

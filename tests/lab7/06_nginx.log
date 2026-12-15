@@ -1,0 +1,33 @@
+
+===== Q6a - IP des Pods =====
+$ kubectl get pods -l app=auth-service -o wide
+NAME                           READY   STATUS    RESTARTS   AGE   IP            NODE                    NOMINATED NODE   READINESS GATES
+auth-service-74f7cdff6-57kd6   1/1     Running   0          57s   10.244.0.9    desktop-control-plane   <none>           <none>
+auth-service-74f7cdff6-92tmq   1/1     Running   0          49s   10.244.0.11   desktop-control-plane   <none>           <none>
+auth-service-74f7cdff6-9x58c   1/1     Running   0          56s   10.244.0.10   desktop-control-plane   <none>           <none>
+IPs : 10.244.0.9 10.244.0.11 10.244.0.10
+        server 10.244.0.9:8081 weight=1;   # replica sur le serveur B (8 coeurs)
+        server 10.244.0.11:8081 weight=2;   # replica sur le serveur D (16 coeurs)
+        server 10.244.0.10:8081 weight=3;   # replica sur le serveur E (24 coeurs)
+
+===== Q6b/c - ConfigMap, Deployment et Service NGINX =====
+configmap/nginx-conf configured
+$ kubectl apply -f k8s/nginx-deployment.yaml
+deployment.apps/nginx-lb unchanged
+$ kubectl apply -f k8s/nginx-service.yaml
+service/nginx-lb unchanged
+$ kubectl rollout status deployment/nginx-lb --timeout=180s
+Waiting for deployment "nginx-lb" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "nginx-lb" rollout to finish: 1 old replicas are pending termination...
+deployment "nginx-lb" successfully rolled out
+$ kubectl get pods,services -o wide
+NAME                               READY   STATUS    RESTARTS   AGE   IP            NODE                    NOMINATED NODE   READINESS GATES
+pod/auth-service-74f7cdff6-57kd6   1/1     Running   0          65s   10.244.0.9    desktop-control-plane   <none>           <none>
+pod/auth-service-74f7cdff6-92tmq   1/1     Running   0          57s   10.244.0.11   desktop-control-plane   <none>           <none>
+pod/auth-service-74f7cdff6-9x58c   1/1     Running   0          64s   10.244.0.10   desktop-control-plane   <none>           <none>
+pod/nginx-lb-7594785757-6s59f      1/1     Running   0          7s    10.244.0.12   desktop-control-plane   <none>           <none>
+
+NAME                   TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE     SELECTOR
+service/auth-service   ClusterIP   10.96.242.18   <none>        8081/TCP       7h38m   app=auth-service
+service/kubernetes     ClusterIP   10.96.0.1      <none>        443/TCP        7h47m   <none>
+service/nginx-lb       NodePort    10.96.87.212   <none>        80:30080/TCP   7h34m   app=nginx-lb

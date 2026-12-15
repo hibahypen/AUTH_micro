@@ -1,0 +1,70 @@
+
+===== Q7a - Etat desire / etat reel =====
+desired=3 ready=3
+$ kubectl get deployment auth-service
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+auth-service   3/3     3            3           7h38m
+$ kubectl get pods -l app=auth-service -o wide
+NAME                           READY   STATUS    RESTARTS   AGE   IP            NODE                    NOMINATED NODE   READINESS GATES
+auth-service-74f7cdff6-57kd6   1/1     Running   0          80s   10.244.0.9    desktop-control-plane   <none>           <none>
+auth-service-74f7cdff6-92tmq   1/1     Running   0          72s   10.244.0.11   desktop-control-plane   <none>           <none>
+auth-service-74f7cdff6-9x58c   1/1     Running   0          79s   10.244.0.10   desktop-control-plane   <none>           <none>
+
+===== Q7b - kubectl delete pod auth-service-74f7cdff6-9x58c (IP 10.244.0.10, poids 3 dans nginx.conf) =====
+$ kubectl delete pod auth-service-74f7cdff6-9x58c --wait=false
+pod "auth-service-74f7cdff6-9x58c" deleted from default namespace
+--- t+1s
+auth-service-74f7cdff6-57kd6   1/1   Running       0     84s   10.244.0.9    desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-92tmq   1/1   Running       0     76s   10.244.0.11   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-9x58c   1/1   Terminating   0     83s   10.244.0.10   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-hlmdv   1/1   Running       0     3s    10.244.0.13   desktop-control-plane   <none>   <none>
+--- t+4s
+auth-service-74f7cdff6-57kd6   1/1   Running   0     87s   10.244.0.9    desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-92tmq   1/1   Running   0     79s   10.244.0.11   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-hlmdv   1/1   Running   0     6s    10.244.0.13   desktop-control-plane   <none>   <none>
+--- t+7s
+auth-service-74f7cdff6-57kd6   1/1   Running   0     91s   10.244.0.9    desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-92tmq   1/1   Running   0     83s   10.244.0.11   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-hlmdv   1/1   Running   0     10s   10.244.0.13   desktop-control-plane   <none>   <none>
+--- t+10s
+auth-service-74f7cdff6-57kd6   1/1   Running   0     94s   10.244.0.9    desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-92tmq   1/1   Running   0     86s   10.244.0.11   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-hlmdv   1/1   Running   0     13s   10.244.0.13   desktop-control-plane   <none>   <none>
+--- t+13s
+auth-service-74f7cdff6-57kd6   1/1   Running   0     98s   10.244.0.9    desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-92tmq   1/1   Running   0     90s   10.244.0.11   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-hlmdv   1/1   Running   0     17s   10.244.0.13   desktop-control-plane   <none>   <none>
+--- t+16s
+auth-service-74f7cdff6-57kd6   1/1   Running   0     101s   10.244.0.9    desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-92tmq   1/1   Running   0     93s    10.244.0.11   desktop-control-plane   <none>   <none>
+auth-service-74f7cdff6-hlmdv   1/1   Running   0     20s    10.244.0.13   desktop-control-plane   <none>   <none>
+$ kubectl rollout status deployment/auth-service --timeout=180s
+deployment "auth-service" successfully rolled out
+desired=3 ready=3
+
+===== Q7c - Evenements du ReplicaSet =====
+94s         Normal    Created                   pod/auth-service-74f7cdff6-9x58c     Container created
+94s         Normal    ScalingReplicaSet         deployment/auth-service              Scaled up replica set auth-service-74f7cdff6 from 2 to 3
+94s         Normal    Pulled                    pod/auth-service-74f7cdff6-9x58c     Container image "hibahypen1/auth-service:1.0" already present on machine and can be accessed by the pod
+94s         Normal    Started                   pod/auth-service-74f7cdff6-9x58c     Container started
+92s         Normal    ScalingReplicaSet         deployment/auth-service              Scaled down replica set auth-service-848c574b59 from 1 to 0
+44s         Normal    ScalingReplicaSet         deployment/nginx-lb                  Scaled up replica set nginx-lb-7594785757 from 0 to 1
+41s         Normal    ScalingReplicaSet         deployment/nginx-lb                  Scaled down replica set nginx-lb-5b49bf5b45 from 1 to 0
+21s         Normal    Killing                   pod/auth-service-74f7cdff6-9x58c     Stopping container auth-service
+
+===== Q7d - Pod supprime vs Pod de remplacement =====
+Supprime : auth-service-74f7cdff6-9x58c  IP=10.244.0.10
+$ kubectl get pods -l app=auth-service -o custom-columns=POD:.metadata.name,IP:.status.podIP,DEMARRE:.status.startTime
+POD                            IP            DEMARRE
+auth-service-74f7cdff6-57kd6   10.244.0.9    2026-12-15T08:47:49Z
+auth-service-74f7cdff6-92tmq   10.244.0.11   2026-12-15T08:47:57Z
+auth-service-74f7cdff6-hlmdv   10.244.0.13   2026-12-15T08:49:10Z
+
+===== Q7e - 60 requetes via NGINX apres la panne =====
+HTTP 60 200
+Repartition :
+      1 upstream=10.244.0.10:8081,
+     39 upstream=10.244.0.11:8081
+     20 upstream=10.244.0.9:8081
+Journal d'erreurs NGINX :
+2026/12/15 08:49:38 [error] 33#33: *121 upstream timed out (110: Connection timed out) while connecting to upstream, client: 127.0.0.1, server: , request: "GET / HTTP/1.1", upstream: "http://10.244.0.10:8081/", host: "localhost:8088"

@@ -1,0 +1,11 @@
+
+===== Q4d - kubectl port-forward service/auth-service 8087:8081 =====
+GET /                -> 200 {"service":"MSOA Authentication Service","status":"running","port":8087,"communication":["REST","Kafka Event Streaming"],"kafka_topic":"auth-events"}
+POST register        -> 201 {"id":"77df8e58-c6dc-4c16-b377-9d26086f0ead","name":"K8s Test","email":"k8s_1797324488@example.com","role":"CUSTOMER"}
+POST register (2e)   -> 409 {"message":"Email already registered"}
+POST login           -> 200 {"user":{"id":"77df8e58-c6dc-4c16-b377-9d26086f0ead","name":"K8s Test","email":"k8s_1797324488@example.com","role":"CUSTOMER"},"token":"<JWT>"}
+POST login (mauvais) -> 401 {"message":"Invalid email or password"}
+GET me               -> 200 {"id":"77df8e58-c6dc-4c16-b377-9d26086f0ead","name":"K8s Test","email":"k8s_1797324488@example.com","role":"CUSTOMER"}
+GET me (sans token)  -> 401 {"message":"Authentication required"}
+POST logout          -> 200 {"success":true}
+GET me (revoque)     -> 401 {"message":"Token has been revoked"}

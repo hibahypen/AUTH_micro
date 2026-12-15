@@ -1,0 +1,11 @@
+
+===== Q6d - 60 requetes via NGINX (kubectl port-forward service/nginx-lb 8088:80) =====
+HTTP 60 200
+Repartition (upstream=IP:port) :
+     30 upstream=10.244.0.10:8081
+     20 upstream=10.244.0.11:8081
+     10 upstream=10.244.0.9:8081
+Correspondance IP -> Pod :
+auth-service-74f7cdff6-57kd6   10.244.0.9
+auth-service-74f7cdff6-92tmq   10.244.0.11
+auth-service-74f7cdff6-9x58c   10.244.0.10

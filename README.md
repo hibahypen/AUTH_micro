@@ -140,3 +140,176 @@ Les scénarios à vérifier sont l'inscription, la connexion, la récupération 
   - `down` puis `up` pour vérifier que les données sont conservées.
 
   Résultat dans `tests/lab6_compose_results.log`.
+
+## LAB 7 — Orchestration avec Kubernetes et NGINX
+
+Fichiers : `k8s/deployment.yaml`, `k8s/service.yaml`, `k8s/nginx.conf`, `k8s/nginx-deployment.yaml`, `k8s/nginx-service.yaml`. Les sorties des commandes sont dans `tests/lab7/`.
+
+Cluster utilisé : le Kubernetes local de Docker Desktop, avec un seul nœud (`desktop-control-plane`).
+
+### Partie I — Analyse
+
+**1.** Le serveur A (4 cœurs, 8 Go) héberge à lui seul toute la plateforme : les six microservices, le Gateway, Kafka, RabbitMQ et les bases SQLite. Lors des pics de trafic, ces conteneurs se disputent le même CPU et la même mémoire. Pour AUTH seul, 40 connexions simultanées font déjà monter le conteneur à près de 4 cœurs et 1 Go de RAM, à cause du hachage Argon2 (`tests/lab7/01_resources.log`). La machine sature, swappe ou tue des processus, et cesse de répondre. Docker Compose ne fait que redémarrer un conteneur arrêté sur la même machine : il ne répartit pas la charge et ne déplace rien ailleurs.
+
+Cette machine est un point de défaillance unique. Toutes les instances tournent dessus, aucune réplique n'existe ailleurs et aucun mécanisme ne bascule le trafic. Si le serveur tombe (surcharge, panne matérielle, mise à jour de l'OS), toute l'application devient indisponible jusqu'à une intervention manuelle.
+
+### Partie II — Déploiement avec Kubernetes
+
+**2. Deployment (`k8s/deployment.yaml`)**
+
+| Q | Choix |
+|---|---|
+| a | `apiVersion: apps/v1`, `kind: Deployment`. Le Deployment gère un ReplicaSet qui maintient en permanence le nombre de Pods demandé, et il permet les mises à jour progressives |
+| b | `metadata.name: auth-service` |
+| c | `spec.replicas: 3` |
+| d | Label `app: auth-service` sur les Pods (`template.metadata.labels`) et `selector.matchLabels.app: auth-service` |
+| e | Conteneur `auth-service`, image `hibahypen1/auth-service:1.0` (Docker Hub, LAB 6), `containerPort: 8081` |
+| f | Variables : `AUTH_JWT_SECRET` (lue depuis le Secret `auth-jwt`, jamais écrite dans le dépôt), `AUTH_DB_PATH=/app/data/auth.db`, `KAFKA_BOOTSTRAP_SERVERS=kafka:9092`, `AUTH_KAFKA_TOPIC=auth-events`, `SERVICE_NAME=auth-service` |
+| g | Requests `cpu: 250m`, `memory: 128Mi` ; limits `cpu: "1"`, `memory: 512Mi` (justification ci-dessous) |
+| h | Fichier `k8s/deployment.yaml` |
+
+Justification des ressources (Q2g), à partir de `docker stats` sur l'image du LAB 6 :
+
+| Situation | CPU | Mémoire |
+|---|---|---|
+| Au repos | 0,25 % | 42 MiB |
+| 40 connexions simultanées | jusqu'à 428 % | jusqu'à 983 MiB |
+| Après la charge | 2,6 % | 30 MiB |
+
+- **Requests.** Au repos, le service consomme presque rien. `128Mi` et `250m` couvrent le fonctionnement normal avec une marge, sans réserver inutilement la capacité du nœud pour 3 réplicas.
+- **Limits.** Chaque login ou inscription calcule un hachage Argon2 qui réserve 64 MiB et occupe un cœur pendant le calcul. Avec `512Mi`, un Pod absorbe environ 6 hachages simultanés. Avec `256Mi`, il aurait été tué (OOMKilled) dès 3 ou 4 connexions simultanées. La limite CPU d'un cœur empêche un Pod de monopoliser le nœud : au-delà, les connexions ralentissent au lieu de faire tomber les autres services. Pour plus de connexions simultanées, on ajoute des réplicas, et la charge se répartit.
+
+**Stockage.** AUTH utilise SQLite. Si chaque réplica avait sa propre base, un utilisateur inscrit via un Pod serait inconnu des deux autres, et le login échouerait une fois sur trois. Le PVC `auth-data` est donc monté par les 3 Pods, ce qui est possible sur ce cluster à un seul nœud. Sur un vrai cluster de cinq serveurs, il faudrait remplacer SQLite par une base partagée (PostgreSQL, par exemple), car un volume `ReadWriteOnce` ne peut pas être monté depuis plusieurs nœuds.
+
+**Kafka.** La variable pointe vers le Service `kafka` de l'équipe. Les endpoints REST ne dépendent pas de Kafka : si le broker n'est pas joignable, l'erreur de publication est journalisée et la réponse HTTP reste correcte.
+
+**3. Service (`k8s/service.yaml`)**
+
+| Q | Choix |
+|---|---|
+| a | `apiVersion: v1`, `kind: Service`. Il donne une adresse stable (IP virtuelle et nom DNS `auth-service`) devant des Pods dont les IP changent |
+| b | `metadata.name: auth-service` |
+| c | `selector.app: auth-service`, soit les Pods du Deployment |
+| d | `port: 8081` (port du Service), `targetPort: 8081` (port du conteneur) |
+| e | `type: ClusterIP`. AUTH ne doit être appelé que depuis le cluster, par le Gateway ou NGINX. ClusterIP ne crée aucune ouverture vers l'extérieur, contrairement à NodePort et LoadBalancer. Le point d'entrée public reste le Gateway |
+| f | Fichier `k8s/service.yaml` |
+
+**4. Déploiement et validation**
+
+a. Application des configurations (le Secret est créé à partir du `.env` local, non versionné) :
+```bash
+kubectl create secret generic auth-jwt --from-env-file=.env
+kubectl apply -f k8s/deployment.yaml
+kubectl apply -f k8s/service.yaml
+kubectl rollout status deployment/auth-service
+```
+
+b. Lister les ressources :
+```bash
+kubectl get deployments
+kubectl get pods -o wide
+kubectl get services
+```
+
+c. Résultat (`tests/lab7/04_state.log`) : `auth-service 3/3`, `desired=3 ready=3 available=3`. Les 3 Pods sont en état `Running`.
+
+d. Tests via la redirection de port `kubectl port-forward service/auth-service 8087:8081` (`tests/lab7/05_endpoints.log`) :
+
+| Requête | Attendu | Obtenu |
+|---|---|---|
+| `GET /` | 200 | 200 |
+| `POST /api/auth/register` | 201 | 201 |
+| `POST /api/auth/register`, même email | 409 | 409 |
+| `POST /api/auth/login` | 200 + JWT | 200 + JWT |
+| `POST /api/auth/login`, mauvais mot de passe | 401 | 401 |
+| `GET /api/auth/me` avec le token | 200 | 200 |
+| `GET /api/auth/me` sans token | 401 | 401 |
+| `POST /api/auth/logout` | 200 | 200 |
+| `GET /api/auth/me` avec le token révoqué | 401 | 401 |
+
+Le Service répartit ces requêtes entre les trois Pods. Toutes réussissent, ce qui confirme que les réplicas partagent bien la même base.
+
+### Partie III — Tolérance aux pannes et répartition de charge
+
+**5a. Stratégie : round robin pondéré.** Les serveurs n'ont pas la même puissance (4 à 24 cœurs). Avec un round robin simple, chaque réplica recevrait autant de requêtes, et le réplica placé sur un petit serveur saturerait pendant que les autres restent sous-utilisés. `least_conn` réagit à la charge mais ignore la capacité de chaque machine. `ip_hash` sert à l'affinité de session, inutile ici car le JWT est sans état. Le round robin pondéré attribue à chaque réplica une part du trafic proportionnelle à la capacité de son serveur. Ces capacités sont connues et fixes.
+
+**5b. `k8s/nginx.conf` :** poids `1`, `2` et `3`. Les trois réplicas sont considérés comme placés sur les serveurs B (8 cœurs, 16 Go), D (16 cœurs, 32 Go) et E (24 cœurs, 48 Go). Le rapport 8:16:24 donne exactement 1:2:3 pour le CPU comme pour la RAM. Le serveur A, le plus faible et celui qui tombait, ne reçoit pas de réplica d'AUTH. C reste disponible pour les autres microservices.
+
+**6. NGINX dans Kubernetes**
+- a. IP des Pods : `kubectl get pods -l app=auth-service -o wide`. On obtient `10.244.0.9`, `10.244.0.11` et `10.244.0.10`, recopiées dans le bloc `upstream` de `nginx.conf`.
+- b. `nginx.conf` est chargé dans un ConfigMap avec `kubectl create configmap nginx-conf --from-file=nginx.conf=k8s/nginx.conf`. `k8s/nginx-deployment.yaml` déploie l'image officielle `nginx:1.27` et monte ce fichier à la place de `/etc/nginx/nginx.conf`.
+- c. `k8s/nginx-service.yaml` : Service `NodePort` (port 30080), point d'entrée accessible depuis l'extérieur du cluster. Le Kubernetes de Docker Desktop ne publie pas les NodePorts sur `localhost`, donc les tests passent par `kubectl port-forward service/nginx-lb 8088:80`.
+- d. Sur 60 requêtes (`tests/lab7/07_distribution.log`), les 60 renvoient HTTP 200. La répartition lue dans le journal NGINX (`$upstream_addr`) suit exactement les poids 1:2:3 :
+
+| Pod | IP | Poids | Requêtes |
+|---|---|---|---|
+| auth-service-74f7cdff6-57kd6 | 10.244.0.9 | 1 | 10 |
+| auth-service-74f7cdff6-92tmq | 10.244.0.11 | 2 | 20 |
+| auth-service-74f7cdff6-9x58c | 10.244.0.10 | 3 | 30 |
+
+**7. Panne et reprise automatique** (`tests/lab7/08_fault.log`)
+- a. L'état désiré est `spec.replicas = 3`. L'état réel est de 3 Pods `Ready` (`kubectl get deployment auth-service` affiche `3/3`).
+- b. `kubectl delete pod auth-service-74f7cdff6-9x58c`, soit le réplica de poids 3.
+- c. Le contrôleur du ReplicaSet compare en boucle l'état réel à l'état désiré. Dès que le Pod passe en `Terminating`, il n'en compte plus que 2 sur 3 et en crée un nouveau à partir du template du Deployment. Une seconde après la suppression, `auth-service-74f7cdff6-hlmdv` existe déjà, et il est `Running` en moins de 3 secondes. Le Deployment revient à `3/3` sans aucune intervention : c'est la réconciliation.
+- d. Comparaison : le Pod supprimé était `auth-service-74f7cdff6-9x58c`, IP `10.244.0.10`. Son remplaçant est `auth-service-74f7cdff6-hlmdv`, IP `10.244.0.13`. Le préfixe (Deployment et hash du template) est identique, mais le suffixe et l'IP sont nouveaux. Un Pod est éphémère : son remplaçant est un nouvel objet, pas le même Pod redémarré.
+- e. **Non.** Sur 60 nouvelles requêtes, les 60 renvoient bien HTTP 200, mais :
+
+| IP | Requêtes |
+|---|---|
+| 10.244.0.10 (Pod supprimé) | 1 tentative, expirée (`upstream timed out`), relancée sur un autre réplica |
+| 10.244.0.11 (poids 2) | 39 |
+| 10.244.0.9 (poids 1) | 20 |
+| 10.244.0.13 (nouveau Pod) | 0 |
+
+`nginx.conf` contient des IP fixes. NGINX continue de viser l'ancienne IP : la première requête échoue au bout du `proxy_connect_timeout` de 2 s, puis est rejouée sur le serveur suivant. NGINX écarte alors ce serveur. Le nouveau Pod n'est pas dans la configuration, donc il ne reçoit rien. Le trafic se partage entre deux réplicas seulement (39/20, soit 2:1), et la capacité du serveur le plus puissant est perdue, alors que Kubernetes a bien rétabli 3 réplicas.
+
+Solution : ne plus écrire d'IP de Pods en dur. On laisse NGINX suivre les Endpoints du Service, qui sont mis à jour automatiquement à chaque création ou suppression de Pod. Deux façons de le faire :
+- un Service headless (`clusterIP: None`), qui renvoie l'IP de chaque Pod par DNS, avec `resolver` et le paramètre `resolve` dans l'upstream NGINX, pour que les adresses soient résolues à nouveau régulièrement ;
+- plus simplement, le contrôleur Ingress NGINX, qui surveille les Endpoints et régénère sa configuration tout seul.
+
+Pour garder des poids différents par serveur, on regroupe les réplicas par classe de serveur (un Deployment par classe, avec `nodeSelector`), et on pondère par groupe plutôt que par IP.
+
+### Partie IV — Déploiement de la version 2.0
+
+**8. Ressources pendant la transition** (N = nombre de réplicas en version 1.0)
+
+| Stratégie | Ressources pendant la bascule |
+|---|---|
+| Rolling | N + `maxSurge` Pods (par exemple N+1) : surcoût faible, les Pods v1 sont remplacés un par un |
+| Blue/Green | 2N : l'environnement v2 complet tourne à côté du v1 jusqu'à la bascule, ce qui double CPU et mémoire |
+| Canary | N + k Pods v2, avec k petit (1 Pod pour commencer), puis on retire des v1 au fur et à mesure que les v2 sont ajoutés |
+
+**9. Répartition des requêtes**
+- **Rolling :** les deux versions servent en même temps. La part de v2 augmente à mesure que les Pods sont remplacés (0 %, puis 33 %, 66 % et 100 % avec 3 réplicas). Le Service répartit sans distinction, donc on ne choisit pas qui reçoit v2.
+- **Blue/Green :** tout le trafic va sur v1 (blue) pendant que v2 (green) est déployé et testé à part. La bascule envoie 100 % du trafic vers v2 d'un coup, en changeant le sélecteur du Service ou la cible du load balancer.
+- **Canary :** une petite part contrôlée du trafic va vers v2, par exemple 10 % avec des poids NGINX 9:1. On l'augmente par paliers (25 %, 50 %, puis 100 %) après avoir vérifié les erreurs et les temps de réponse à chaque étape.
+
+**10. Défaut dans la version 2.0**
+- **Rolling :** le défaut touche une part croissante d'utilisateurs jusqu'à sa détection, et si la mise à jour est terminée, tout le monde est touché. Le retour arrière (`kubectl rollout undo`) est lui-même une mise à jour progressive : il prend du temps, et les deux versions cohabitent encore pendant ce retour.
+- **Blue/Green :** au moment de la bascule, 100 % des utilisateurs sont exposés au défaut. En revanche, le retour arrière est immédiat : v1 tourne encore, il suffit de rebasculer le trafic.
+- **Canary :** seule la petite part routée vers v2 est touchée (10 %, par exemple). Le retour arrière est immédiat et sans risque : on remet le poids de v2 à 0 et on supprime les Pods canary. La majorité des utilisateurs ne voit rien.
+
+**11. Recommandation : Canary.**
+- **Contraintes matérielles :** l'entreprise ne peut pas se permettre de doubler les ressources pendant la bascule, ce qui exclut Blue/Green. Le Canary ne coûte que quelques Pods en plus.
+- **Impact d'un défaut :** il reste limité à une petite part des requêtes, et le retour arrière est instantané. Le Rolling, au contraire, expose progressivement tout le monde sans contrôle de la proportion.
+- **Outillage existant :** la pondération NGINX mise en place à la question 5 est exactement l'outil nécessaire pour doser la part de trafic envoyée à la version 2.0. On place les Pods v2 sur les serveurs les plus puissants pour que les mesures ne soient pas faussées par une machine saturée.
+
+```mermaid
+flowchart LR
+    U[Utilisateurs] --> N[NGINX - round robin pondere]
+    N -- "90 %" --> V1[Deployment auth-service v1.0<br/>3 Pods]
+    N -- "10 %" --> V2[Deployment auth-service-canary v2.0<br/>1 Pod]
+    V1 --> DB[(Donnees AUTH)]
+    V2 --> DB
+```
+
+Déroulement de la transition :
+
+| Étape | Trafic v1.0 / v2.0 | Pods v1.0 / v2.0 | Condition pour passer à l'étape suivante |
+|---|---|---|---|
+| 1 | 100 / 0 | 3 / 0 | Situation initiale |
+| 2 | 90 / 10 | 3 / 1 | Taux d'erreur et latence de v2 équivalents à v1 |
+| 3 | 50 / 50 | 2 / 2 | Pas d'anomalie |
+| 4 | 0 / 100 | 0 / 3 | v2.0 devient la version de production, v1.0 est retirée |
+
+En cas de défaut, on revient à l'étape 1 en mettant le poids de v2.0 à 0.

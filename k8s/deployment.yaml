@@ -1,0 +1,67 @@
+# Stockage SQLite partage par les 3 replicas (cluster local a un noeud).
+# Sans ce volume, chaque Pod aurait sa propre base : un utilisateur inscrit
+# sur un Pod serait inconnu des deux autres.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  labels:
+    app: auth-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      containers:
+        - name: auth-service
+          image: hibahypen1/auth-service:1.0
+          ports:
+            - containerPort: 8081
+          env:
+            # Secret cree hors du depot :
+            # kubectl create secret generic auth-jwt --from-env-file=.env
+            - name: AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: auth-jwt
+                  key: AUTH_JWT_SECRET
+            - name: AUTH_DB_PATH
+              value: /app/data/auth.db
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: AUTH_KAFKA_TOPIC
+              value: auth-events
+            - name: SERVICE_NAME
+              value: auth-service
+          # Mesure (docker stats) : ~42 MiB et ~0 % CPU au repos ; chaque
+          # hachage Argon2 (login/register) reserve 64 MiB et sature un coeur.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: auth-data
+              mountPath: /app/data
+      volumes:
+        - name: auth-data
+          persistentVolumeClaim:
+            claimName: auth-data

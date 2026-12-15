@@ -1,0 +1,13 @@
+
+===== Q2g - Mesure des ressources du conteneur AUTH (docker stats) =====
+Au repos :
+CPU=0.25% MEM=41.54MiB / 3.675GiB
+Sous charge (40 connexions simultanees, hachage Argon2) :
+CPU=428.03% MEM=277.4MiB / 3.675GiB
+CPU=291.54% MEM=528.9MiB / 3.675GiB
+CPU=373.19% MEM=661.7MiB / 3.675GiB
+CPU=330.76% MEM=799.1MiB / 3.675GiB
+CPU=283.70% MEM=920.7MiB / 3.675GiB
+CPU=258.75% MEM=982.6MiB / 3.675GiB
+Apres la charge :
+CPU=2.63% MEM=29.94MiB / 3.675GiB
