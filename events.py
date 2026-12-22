@@ -22,7 +22,7 @@ producer = Producer({
 })
 
 
-def publish_event(event_type, user_id):
+def publish_event(event_type, user_id, extra=None):
     event = {
         "event_id": str(uuid4()),
         "event_type": event_type,
@@ -30,7 +30,8 @@ def publish_event(event_type, user_id):
         "source": "auth-service",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
-            "user_id": user_id
+            "user_id": user_id,
+            **(extra or {})
         }
     }
 

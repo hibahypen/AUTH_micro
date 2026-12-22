@@ -1,6 +1,5 @@
 import os
 import json
-import sqlite3
 import threading
 import time
 import urllib.request
@@ -17,6 +16,8 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
+import psycopg
+from psycopg.rows import dict_row
 
 # ======================================
 # 1. CONFIGURATION
@@ -42,7 +43,11 @@ ALGORITHM = "HS256"
 # l'environnement (.env), avec des valeurs par defaut locales.
 TOKEN_DURATION_HOURS = int(os.getenv("AUTH_TOKEN_HOURS", "8"))
 
-DB_PATH = Path(os.getenv("AUTH_DB_PATH", str(BASE_DIR / "auth.db")))
+# LAB 8 : PostgreSQL remplace le fichier SQLite local
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://auth:auth_pwd@localhost:5432/auth_db"
+)
 
 CORS_ORIGINS = [
     origin.strip()
@@ -82,16 +87,16 @@ app.add_middleware(
 )
 
 # ======================================
-# 3. BASE DE DONNEES SQLITE
+# 3. BASE DE DONNEES POSTGRESQL
 # ======================================
 
 @contextmanager
 def get_db():
-    connection = sqlite3.connect(
-        DB_PATH,
-        timeout=10
+    connection = psycopg.connect(
+        DATABASE_URL,
+        row_factory=dict_row,
+        connect_timeout=10
     )
-    connection.row_factory = sqlite3.Row
 
     try:
         yield connection
@@ -103,25 +108,34 @@ def get_db():
         connection.close()
 
 
-def init_database():
-    with get_db() as db:
+def init_database(retries=30, delay=2):
+    # La base peut demarrer apres le service : on reessaie
+    for attempt in range(1, retries + 1):
+        try:
+            with get_db() as db:
 
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'CUSTOMER'
-            )
-        """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS users (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        email TEXT UNIQUE NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        role TEXT NOT NULL DEFAULT 'CUSTOMER'
+                    )
+                """)
 
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS revoked_tokens (
-                jti TEXT PRIMARY KEY,
-                expires_at INTEGER NOT NULL
-            )
-        """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS revoked_tokens (
+                        jti TEXT PRIMARY KEY,
+                        expires_at BIGINT NOT NULL
+                    )
+                """)
+            return
+        except psycopg.OperationalError as e:
+            if attempt == retries:
+                raise
+            print(f"PostgreSQL not ready ({attempt}/{retries}): {e}")
+            time.sleep(delay)
 
 
 init_database()
@@ -212,7 +226,7 @@ class LoginRequest(BaseModel):
 def find_user_by_email(email):
     with get_db() as db:
         row = db.execute(
-            "SELECT * FROM users WHERE email = ?",
+            "SELECT * FROM users WHERE email = %s",
             (email,)
         ).fetchone()
 
@@ -222,7 +236,7 @@ def find_user_by_email(email):
 def find_user_by_id(user_id):
     with get_db() as db:
         row = db.execute(
-            "SELECT * FROM users WHERE id = ?",
+            "SELECT * FROM users WHERE id = %s",
             (user_id,)
         ).fetchone()
 
@@ -286,7 +300,7 @@ def get_current_session(
 
     with get_db() as db:
         revoked = db.execute(
-            "SELECT 1 FROM revoked_tokens WHERE jti = ?",
+            "SELECT 1 FROM revoked_tokens WHERE jti = %s",
             (jti,)
         ).fetchone()
 
@@ -352,7 +366,7 @@ def register(data: RegisterRequest):
             db.execute("""
                 INSERT INTO users
                 (id, name, email, password_hash, role)
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s, %s)
             """, (
                 user_id,
                 name,
@@ -361,14 +375,14 @@ def register(data: RegisterRequest):
                 "CUSTOMER"
             ))
 
-    except sqlite3.IntegrityError:
+    except psycopg.errors.UniqueViolation:
         raise HTTPException(
             status_code=409,
             detail="Email already registered"
         )
 
-    # KAFKA : publication apres inscription reussie
-    publish_event("UserRegistered", user_id)
+    # KAFKA : publication apres insertion reussie de l'utilisateur
+    publish_event("UserRegistered", user_id, {"role": "CUSTOMER"})
 
     return {
         "id": user_id,
@@ -459,15 +473,15 @@ def logout(
         with get_db() as db:
 
             cursor = db.execute(
-                """INSERT OR IGNORE INTO revoked_tokens
-                   (jti, expires_at) VALUES (?, ?)""",
+                """INSERT INTO revoked_tokens (jti, expires_at)
+                   VALUES (%s, %s) ON CONFLICT (jti) DO NOTHING""",
                 (jti, int(expires_at))
             )
 
             is_new = cursor.rowcount == 1
 
             db.execute(
-                "DELETE FROM revoked_tokens WHERE expires_at < ?",
+                "DELETE FROM revoked_tokens WHERE expires_at < %s",
                 (int(datetime.now(timezone.utc).timestamp()),)
             )
 
@@ -493,5 +507,6 @@ def home(request: Request):
             "REST",
             "Kafka Event Streaming"
         ],
+        "database": "PostgreSQL",
         "kafka_topic": KAFKA_TOPIC
     }

@@ -1,0 +1,61 @@
+
+===== Q11 - Saga orchestree : demarrage =====
+ Container auth_micro-saga-orchestrator-1 Started 
+
+--- Scenario 1 : commande normale
+Stock avant : {"1":5,"2":2}
+HTTP 201
+saga saga-4d362a0a27 -> COMPLETED | etape en echec : None
+   EXECUTE    VERIFY_USER      OK     560ffca8-5a16-425f-85be-4f4e1873ac90
+   EXECUTE    CREATE_ORDER     OK     order-c881e781 total=200.0
+   EXECUTE    PROCESS_PAYMENT  OK     pay-067844a37168
+   EXECUTE    CREATE_SHIPMENT  OK     ship-e17f1be6
+Stock apres : {"1":3,"2":2}
+
+--- Scenario 2 : stock insuffisant (echec de la 1re transaction locale)
+Stock avant : {"1":3,"2":2}
+HTTP 409
+saga saga-68b998d738 -> FAILED | etape en echec : CREATE_ORDER
+   EXECUTE    VERIFY_USER      OK     560ffca8-5a16-425f-85be-4f4e1873ac90
+   EXECUTE    CREATE_ORDER     FAILED Insufficient stock
+Stock apres : {"1":3,"2":2}
+
+--- Scenario 3 : paiement refuse
+Stock avant : {"1":3,"2":2}
+HTTP 402
+saga saga-4d718dfe49 -> COMPENSATED | etape en echec : PROCESS_PAYMENT
+   EXECUTE    VERIFY_USER      OK     560ffca8-5a16-425f-85be-4f4e1873ac90
+   EXECUTE    CREATE_ORDER     OK     order-f8c0c08d total=100.0
+   EXECUTE    PROCESS_PAYMENT  FAILED Payment FAILED
+   COMPENSATE CREATE_ORDER     OK     order cancelled, stock released
+Stock apres : {"1":3,"2":2}
+
+--- Scenario 4 : Shipping indisponible apres paiement
+Stock avant : {"1":3,"2":2}
+HTTP 503
+saga saga-f43388e7de -> COMPENSATED | etape en echec : CREATE_SHIPMENT
+   EXECUTE    VERIFY_USER      OK     560ffca8-5a16-425f-85be-4f4e1873ac90
+   EXECUTE    CREATE_ORDER     OK     order-4813a04d total=100.0
+   EXECUTE    PROCESS_PAYMENT  OK     pay-f72eea41b71a
+   EXECUTE    CREATE_SHIPMENT  FAILED Shipping unreachable: [Errno -2] Name or service not known
+   COMPENSATE PROCESS_PAYMENT  OK     payment pay-f72eea41b71a refunded
+   COMPENSATE CREATE_ORDER     OK     order cancelled, stock released
+Stock apres : {"1":3,"2":2}
+
+--- Scenario 5 : jeton invalide
+Stock avant : {"1":3,"2":2}
+HTTP 401
+saga saga-f0dd5b140e -> FAILED | etape en echec : VERIFY_USER
+   EXECUTE    VERIFY_USER      FAILED Invalid or expired token
+Stock apres : {"1":3,"2":2}
+
+===== Journal des sagas (saga_db) =====
+       id        |   status    |   failed_step   |    order_id    
+-----------------+-------------+-----------------+----------------
+ saga-4d362a0a27 | COMPLETED   |                 | order-c881e781
+ saga-68b998d738 | FAILED      | CREATE_ORDER    | 
+ saga-4d718dfe49 | COMPENSATED | PROCESS_PAYMENT | order-f8c0c08d
+ saga-f43388e7de | COMPENSATED | CREATE_SHIPMENT | order-4813a04d
+ saga-f0dd5b140e | FAILED      | VERIFY_USER     | 
+(5 rows)
+

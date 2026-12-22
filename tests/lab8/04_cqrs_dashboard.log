@@ -1,0 +1,73 @@
+
+===== Q13 - Evenements publies par AUTH apres chaque ecriture =====
+UserRegistered  {"user_id": "560ffca8-5a16-425f-85be-4f4e1873ac90", "role": "CUSTOMER"}
+UserLoggedIn    {"user_id": "560ffca8-5a16-425f-85be-4f4e1873ac90"}
+UserLoggedIn    {"user_id": "6e021c91-116d-4475-940b-a22bd5cb9593"}
+UserRegistered  {"user_id": "a16b6b22-ec38-47ef-9957-cf2b5bb9b2ed", "role": "CUSTOMER"}
+UserLoggedIn    {"user_id": "a16b6b22-ec38-47ef-9957-cf2b5bb9b2ed"}
+UserLoggedOut   {"user_id": "a16b6b22-ec38-47ef-9957-cf2b5bb9b2ed"}
+
+===== Evenements des sagas (order-saga-events) =====
+OrderSagaFailed     saga-68b998d738 FAILED CREATE_ORDER
+OrderSagaFailed     saga-4d718dfe49 COMPENSATED PROCESS_PAYMENT
+OrderSagaCompleted  saga-4d362a0a27 COMPLETED 
+OrderSagaFailed     saga-f43388e7de COMPENSATED CREATE_SHIPMENT
+OrderSagaFailed     saga-f0dd5b140e FAILED VERIFY_USER
+
+===== Evenements au format de Shipping et Catalog (services de l'equipe) =====
+3 evenements shipping-events et 3 evenements ecommerce.events publies
+
+===== Q14 - Service dashboard : Read Model + consommateur Kafka =====
+ Container auth_micro-dashboard-service-1 Started 
+GET /api/dashboard :
+{
+    "users": {
+        "registered": 2,
+        "logins": 3,
+        "openSessions": 2
+    },
+    "orders": {
+        "total": 5,
+        "completed": 1,
+        "compensated": 2,
+        "failed": 2,
+        "revenue": 200.0
+    },
+    "shipments": {
+        "total": 2,
+        "byStatus": {
+            "PREPARING": 1,
+            "SHIPPED": 1
+        }
+    },
+    "topProducts": [
+        {
+            "productId": "1",
+            "consultations": 2
+        },
+        {
+            "productId": "2",
+            "consultations": 1
+        }
+    ],
+    "lastEventAt": "2026-12-22T21:02:27.234417+00:00"
+}
+
+===== Read Model (dashboard_db) =====
+    table_name    | count 
+------------------+-------
+ users_view       |     3
+ orders_view      |     5
+ shipments_view   |     2
+ products_view    |     2
+ processed_events |    17
+(5 rows)
+
+
+===== Mise a jour en continu : nouvelle inscription et nouvelle commande =====
+users = {'registered': 3, 'logins': 4, 'openSessions': 3}
+orders = {'total': 6, 'completed': 2, 'compensated': 2, 'failed': 2, 'revenue': 250.0}
+
+===== Rejeu : redemarrage du dashboard (aucun double comptage) =====
+users = {'registered': 3, 'logins': 4, 'openSessions': 3}
+orders = {'total': 6, 'completed': 2, 'compensated': 2, 'failed': 2, 'revenue': 250.0}

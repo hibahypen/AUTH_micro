@@ -1,0 +1,166 @@
+# LAB 8 - Gestion des donnees : AUTH sur PostgreSQL, Saga orchestree, tableau de bord CQRS
+# Lancement : docker compose -f compose.lab8.yaml up -d --build
+# Le secret JWT est lu dans le fichier .env (non versionne) : AUTH_JWT_SECRET=...
+
+services:
+  # ---------- Probleme 1 : base PostgreSQL d'AUTH ----------
+  auth-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-auth_pwd}
+    volumes:
+      - auth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth -d auth_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  auth-service:
+    build: .
+    image: hibahypen1/auth-service:2.0
+    environment:
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?AUTH_JWT_SECRET manquant dans .env}
+      DATABASE_URL: postgresql://auth:${AUTH_DB_PASSWORD:-auth_pwd}@auth-db:5432/auth_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8091:8081"
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  # Migration ponctuelle de l'ancien fichier SQLite (Q7) :
+  # docker compose -f compose.lab8.yaml run --rm auth-migrate
+  auth-migrate:
+    image: hibahypen1/auth-service:2.0
+    profiles: ["migration"]
+    command: ["python", "migrate_sqlite_to_postgres.py"]
+    environment:
+      SQLITE_PATH: /legacy/auth.db
+      DATABASE_URL: postgresql://auth:${AUTH_DB_PASSWORD:-auth_pwd}@auth-db:5432/auth_db
+    volumes:
+      - ./auth.db:/legacy/auth.db:ro
+    depends_on:
+      auth-db:
+        condition: service_healthy
+
+  # ---------- Kafka (image des labs precedents) ----------
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for t in auth-events order-saga-events shipping-events ecommerce.events; do
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists
+        --topic $$t --partitions 3 --replication-factor 1 --config retention.ms=604800000 || exit 1;
+        done
+    restart: "no"
+
+  # ---------- Probleme 2 : Saga orchestree ----------
+  saga-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: saga_db
+      POSTGRES_USER: saga
+      POSTGRES_PASSWORD: ${SAGA_DB_PASSWORD:-saga_pwd}
+    volumes:
+      - saga_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saga -d saga_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  saga-orchestrator:
+    build: ./saga-orchestrator
+    image: hibahypen1/order-saga-orchestrator:1.0
+    environment:
+      DATABASE_URL: postgresql://saga:${SAGA_DB_PASSWORD:-saga_pwd}@saga-db:5432/saga_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      AUTH_URL: http://auth-service:8081
+      # URL des services de l'equipe ; ici, participants de test au meme contrat
+      ORDERS_URL: ${ORDERS_URL:-http://test-orders:8000}
+      PAYMENTS_URL: ${PAYMENTS_URL:-http://test-payments:8000}
+      SHIPPING_URL: ${SHIPPING_URL:-http://test-shipping:8000}
+    ports:
+      - "8092:8090"
+    depends_on:
+      saga-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  test-orders:
+    build: ./tests/lab8/participants
+  test-payments:
+    build: ./tests/lab8/participants
+    environment:
+      ORDERS_URL: http://test-orders:8000
+  test-shipping:
+    build: ./tests/lab8/participants
+
+  # ---------- Probleme 3 : tableau de bord CQRS ----------
+  dashboard-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: dashboard_db
+      POSTGRES_USER: dashboard
+      POSTGRES_PASSWORD: ${DASHBOARD_DB_PASSWORD:-dashboard_pwd}
+    volumes:
+      - dashboard_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dashboard -d dashboard_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  dashboard-service:
+    build: ./dashboard-service
+    image: hibahypen1/dashboard-service:1.0
+    environment:
+      DATABASE_URL: postgresql://dashboard:${DASHBOARD_DB_PASSWORD:-dashboard_pwd}@dashboard-db:5432/dashboard_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8093:8093"
+    depends_on:
+      dashboard-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+volumes:
+  auth_pgdata:
+  saga_pgdata:
+  dashboard_pgdata:
+  kafka_data:

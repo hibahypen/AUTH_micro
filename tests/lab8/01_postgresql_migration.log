@@ -1,0 +1,24 @@
+
+===== Q6 - Image PostgreSQL et conteneur avec volume persistant =====
+docker.io/library/postgres:16
+ Container auth_micro-auth-db-1 Starting 
+ Container auth_micro-auth-db-1 Started 
+SERVICE   IMAGE         STATUS
+auth-db   postgres:16   Up 6 seconds (healthy)
+auth_micro_auth_pgdata
+Montage : auth_micro_auth_pgdata -> /var/lib/postgresql/data
+
+===== Q7 - Migration SQLite -> PostgreSQL (auth.db) =====
+ Image hibahypen1/auth-service:2.0 Built 
+SQLite : 2 utilisateurs, 1 jeton(s) revoque(s)
+SQLite     : 2 utilisateurs, 1 jetons revoques
+PostgreSQL : 2 utilisateurs, 1 jetons revoques
+Migration terminee : toutes les lignes SQLite sont presentes dans PostgreSQL.
+Relance (idempotence) :
+PostgreSQL : 2 utilisateurs, 1 jetons revoques
+Contenu de la table users :
+3528abb3-2d5b-440d-9c3e-43d15514955b|Test Replay|replay01@example.com|CUSTOMER
+6e021c91-116d-4475-940b-a22bd5cb9593|Test Kafka|testkafka01@example.com|CUSTOMER
+
+===== Persistance : suppression puis recreation du conteneur auth-db =====
+Utilisateurs apres recreation : 2

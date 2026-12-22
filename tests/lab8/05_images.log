@@ -1,0 +1,5 @@
+
+===== Images publiees sur Docker Hub =====
+hibahypen1/auth-service:2.0 : 2.0: digest: sha256:713f05e57a6bf614fcbf62754701babe79e5b5d7ed64e9ca5695441e5148bd09 size: 856
+hibahypen1/order-saga-orchestrator:1.0 : 1.0: digest: sha256:6716af9e97b05081dadc4b05b8e410021627dd5af3f3f3caff8df8a809fffd2f size: 856
+hibahypen1/dashboard-service:1.0 : 1.0: digest: sha256:5bba830df7d4c06a5e3f89781e04eba36e60c4f62538417252124fccc7ea02b0 size: 856

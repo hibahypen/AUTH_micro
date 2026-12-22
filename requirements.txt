@@ -5,3 +5,4 @@ pwdlib[argon2]==0.4.2
 python-dotenv==1.2.4
 email-validator==2.4.0
 confluent-kafka==2.16.2
+psycopg[binary]==3.3.10

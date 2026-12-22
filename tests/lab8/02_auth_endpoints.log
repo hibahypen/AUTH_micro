@@ -1,0 +1,12 @@
+
+===== Q8 - AUTH sur PostgreSQL : endpoints inchanges =====
+ Container auth_micro-auth-service-1 Started 
+GET /                       -> 200 {"service":"MSOA Authentication Service","status":"running","port":8091,"communication":["REST","Kafka Event Streaming"],"database":"PostgreSQL","kafka_topic":"auth-events"}
+Login utilisateur migre     -> 200 {"user":{"id":"6e021c91-116d-4475-940b-a22bd5cb9593","name":"Test Kafka","email":"testkafka01@example.com","role":"CUSTOMER"},"token":"<JWT>"}
+POST register               -> 201 {"id":"a16b6b22-ec38-47ef-9957-cf2b5bb9b2ed","name":"Lab8 Test","email":"lab8_1797973199@example.com","role":"CUSTOMER"}
+POST register (doublon)     -> 409 {"message":"Email already registered"}
+POST login (mauvais mdp)    -> 401 {"message":"Invalid email or password"}
+GET me                      -> 200 {"id":"a16b6b22-ec38-47ef-9957-cf2b5bb9b2ed","name":"Lab8 Test","email":"lab8_1797973199@example.com","role":"CUSTOMER"}
+POST logout                 -> 200 {"success":true}
+GET me (token revoque)      -> 401 {"message":"Token has been revoked"}
+Lignes PostgreSQL : users=3 revoked_tokens=1

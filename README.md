@@ -313,3 +313,203 @@ Déroulement de la transition :
 | 4 | 0 / 100 | 0 / 3 | v2.0 devient la version de production, v1.0 est retirée |
 
 En cas de défaut, on revient à l'étape 1 en mettant le poids de v2.0 à 0.
+
+## LAB 8 — Gestion des données dans les microservices
+
+| Problème | Emplacement |
+|---|---|
+| 1. PostgreSQL pour AUTH | `main.py`, `migrate_sqlite_to_postgres.py`, `Dockerfile`, `compose.lab8.yaml` |
+| 2. Saga (transactions distribuées) | `saga-orchestrator/` |
+| 3. CQRS et tableau de bord | `dashboard-service/` |
+| Tests et résultats | `tests/lab8/` (script `run_lab8.sh` et sorties `*.log`) |
+
+Images Docker Hub : `hibahypen1/auth-service:2.0`, `hibahypen1/order-saga-orchestrator:1.0`, `hibahypen1/dashboard-service:1.0`.
+
+Lancement complet : `docker compose -f compose.lab8.yaml up -d --build` (le secret JWT est lu dans `.env`).
+
+### Problème 1 — Nouvelle technologie de base de données
+
+**1. Stratégie de réplication : single-leader.**
+
+Les écritures d'AUTH sont rares (inscription, déconnexion) et les lectures nombreuses (login, vérification d'un token à chaque requête). Un seul leader ordonne toutes les écritures, ce qui garantit l'unicité de l'email : deux inscriptions simultanées avec la même adresse ne peuvent pas réussir toutes les deux. Les followers absorbent les lectures.
+
+Les deux autres stratégies ne conviennent pas :
+- **Multi-leader :** deux leaders pourraient accepter la même adresse en même temps, ce qui crée des conflits à résoudre après coup.
+- **Leaderless (quorums, dernier écrit gagnant) :** elle ne garantit ni contrainte d'unicité ni transaction.
+
+**2. Réplication synchrone pour les écritures.**
+
+Une inscription ou une révocation de token ne doit pas disparaître si le leader tombe. Un token révoqué qui redevient valide après une bascule est une faille de sécurité.
+
+Le coût en performance est faible : les écritures sont peu nombreuses, et le temps de réponse est dominé par le hachage Argon2 (plusieurs centaines de ms), pas par l'aller-retour vers le réplica.
+
+Pour la disponibilité, une réplication synchrone vers un seul réplica bloque les écritures si ce réplica tombe. On utilise donc un quorum (`synchronous_standby_names = 'ANY 1 (r1, r2)'`) : une écriture est confirmée dès qu'un réplica sur deux l'a reçue. Les réplicas peuvent servir les lectures non critiques en asynchrone.
+
+**3. Garanties de cohérence**
+- a. **Cohérence forte requise pour :**
+  - l'unicité de l'email à l'inscription ;
+  - la vérification de la révocation dans `GET /me` et après `POST /logout` (un token révoqué doit être refusé immédiatement, partout) ;
+  - le login juste après une inscription, qui doit lire le compte qui vient d'être créé ;
+  - le rôle d'un utilisateur, qui conditionne ses droits.
+- b. **Cohérence à terme acceptable pour :** les statistiques du tableau de bord (nombre d'inscrits, de connexions), les événements Kafka destinés à l'analyse, la date de dernière connexion.
+
+**4. CAP : la cohérence est prioritaire.**
+
+Exemple : un utilisateur se déconnecte, et son token est révoqué sur le nœud A. Une partition réseau isole ensuite le nœud B, qui n'a pas reçu la révocation. Si B privilégiait la disponibilité, il accepterait encore ce token, éventuellement volé, pendant toute la partition. Il vaut mieux qu'AUTH réponde 503 pendant quelques secondes plutôt que d'accepter un token révoqué ou d'enregistrer deux fois le même email.
+
+**5. Choix : PostgreSQL**
+- a. **Justification :**
+  - le modèle relationnel correspond aux données : utilisateurs, tokens révoqués, contrainte `UNIQUE` sur l'email ;
+  - les transactions ACID sont complètes, et les requêtes sont en SQL ;
+  - la réplication single-leader correspond à la question 1 ;
+  - la cohérence est configurable (réplication synchrone par quorum), ce qui correspond aux questions 2 et 4 ;
+  - le déploiement est simple et les ressources nécessaires faibles, adaptées à un service à faible volume.
+
+  Les autres candidats :
+  - **CockroachDB** est aussi CP et fortement cohérent, mais ses ressources et sa complexité ne se justifient pas pour quelques milliers d'utilisateurs.
+  - **Cassandra**, orientée AP et leaderless, ne garantit pas l'unicité.
+  - **MongoDB** n'apporte rien à un modèle tabulaire.
+- b. **Limites et compromis :**
+  - pas de sharding natif : les écritures passent par un seul leader, et seule la lecture se répartit ;
+  - la bascule automatique en cas de panne du leader demande un outil supplémentaire (Patroni, offre managée) ;
+  - la réplication synchrone ajoute de la latence aux écritures, et le quorum doit rester joignable ;
+  - le nombre de connexions est limité, ce qui demande un pool (PgBouncer) si les réplicas d'AUTH se multiplient ;
+  - c'est un conteneur de plus à exploiter, avec ses sauvegardes.
+
+### Migration
+
+**6. Image et conteneur avec volume persistant** (`tests/lab8/01_postgresql_migration.log`)
+```bash
+docker pull postgres:16
+docker run -d --name auth-db -e POSTGRES_DB=auth_db -e POSTGRES_USER=auth \
+  -e POSTGRES_PASSWORD=<mot de passe> -v auth_pgdata:/var/lib/postgresql/data postgres:16
+```
+Le service `auth-db` de `compose.lab8.yaml` fait la même chose : volume nommé `auth_pgdata` monté sur `/var/lib/postgresql/data`, avec un healthcheck `pg_isready`. Après suppression puis recréation du conteneur, les 2 utilisateurs migrés sont toujours présents.
+
+**7. Migration des données** : `migrate_sqlite_to_postgres.py`.
+- Il lit `users` et `revoked_tokens` dans `auth.db` et crée les tables PostgreSQL si besoin.
+- Il copie tout en une seule transaction : les lignes sont toutes copiées, ou aucune.
+- Il vérifie ensuite que chaque utilisateur SQLite est présent dans PostgreSQL.
+- On peut le relancer sans créer de doublons (`ON CONFLICT DO NOTHING`).
+
+Commande : `docker compose -f compose.lab8.yaml run --rm auth-migrate`.
+
+Résultat : 2 utilisateurs et 1 token révoqué migrés, identiques à la source. Les hachages Argon2 sont copiés tels quels, donc les anciens mots de passe restent valides : `testkafka01@example.com` se connecte après la migration.
+
+**8. Adaptation de la couche d'accès aux données** (`main.py`)
+- Connexion avec `psycopg` via `DATABASE_URL`, au lieu du fichier SQLite. Au démarrage, le service réessaie tant que la base n'est pas prête.
+- Paramètres `?` remplacés par `%s` ; `INSERT OR IGNORE` remplacé par `INSERT ... ON CONFLICT (jti) DO NOTHING`.
+- `sqlite3.IntegrityError` remplacée par `psycopg.errors.UniqueViolation` (email déjà pris, réponse 409).
+- `expires_at` passe en `BIGINT`.
+- Endpoints, corps JSON et codes HTTP inchangés. Tous les tests passent (`tests/lab8/02_auth_endpoints.log`) :
+
+| Requête | Attendu | Obtenu |
+|---|---|---|
+| `POST /api/auth/login`, utilisateur migré | 200 + JWT | 200 + JWT |
+| `POST /api/auth/register` | 201 | 201 |
+| `POST /api/auth/register`, même email | 409 | 409 |
+| `POST /api/auth/login`, mauvais mot de passe | 401 | 401 |
+| `GET /api/auth/me` | 200 | 200 |
+| `POST /api/auth/logout` | 200 | 200 |
+| `GET /api/auth/me` avec le token révoqué | 401 | 401 |
+
+### Problème 2 — Transactions distribuées
+
+**9. Passage d'une commande**
+- a. **Microservices concernés :** Auth (identité du client), Catalog (prix), Orders, Inventory (stock), Payments et Shipping.
+- b. **Transactions locales :**
+  - Orders insère la commande en `PENDING_PAYMENT`, et Inventory décrémente le stock réservé (appel gRPC depuis Orders) ;
+  - Payments insère le paiement `SUCCESS`, et Orders passe la commande en `PAID` ;
+  - Shipping insère l'expédition `PREPARING`.
+
+  Auth et Catalog sont seulement lus.
+- c. **Ce qui se passe en cas d'échec après des commits :** chaque base est indépendante, donc rien n'annule automatiquement ce qui a déjà été validé. Si Shipping échoue après le paiement, le client est débité, le stock reste bloqué et la commande est `PAID`, mais elle ne sera jamais expédiée. La plateforme reste dans cet état incohérent tant que personne n'intervient.
+- d. **Transactions de compensation :**
+
+| Transaction locale | Compensation |
+|---|---|
+| Shipping : création de l'expédition | `PATCH /api/shipments/{id}/status` → `CANCELLED` |
+| Payments : paiement accepté | `POST /api/payments/order/{orderId}/refund` → `REFUNDED` |
+| Orders + Inventory : commande et réservation | `POST /api/orders/{orderId}/cancel` → `CANCELLED`, puis Orders libère le stock dans Inventory |
+
+**10. Choix : orchestration.**
+- **Un processus strictement ordonné :** quatre participants, et les compensations doivent s'exécuter dans l'ordre inverse. Un orchestrateur porte cette logique à un seul endroit.
+- **Un état consultable :** le journal `saga_db` donne l'état de chaque saga, ce qui facilite le suivi, la gestion des délais d'attente, les nouvelles tentatives et le débogage.
+- **L'indépendance des services :** l'orchestrateur appelle les commandes REST que les services de l'équipe exposent déjà (`cancel`, `refund`, changement de statut), sans modifier leur code.
+
+En chorégraphie, chaque service devrait écouter les événements des autres et savoir quoi compenser. La logique serait dispersée, l'état global d'une commande ne serait visible nulle part, et des dépendances en boucle apparaîtraient entre services.
+
+Le compromis : l'orchestrateur est un composant de plus. Son état est persisté dans PostgreSQL pour qu'il puisse être relancé ou répliqué.
+
+**11. Implémentation** (`saga-orchestrator/main.py`) : `POST /api/sagas/place-order`, avec le JWT du client.
+- Étapes : `VERIFY_USER` (Auth), `CREATE_ORDER` (Orders), `PROCESS_PAYMENT` (Payments), `CREATE_SHIPMENT` (Shipping).
+- En cas d'échec, les étapes déjà validées sont compensées dans l'ordre inverse, avec 3 tentatives par compensation.
+- Chaque exécution et chaque compensation sont enregistrées dans `saga_db`.
+- Un événement `OrderSagaCompleted` ou `OrderSagaFailed` est publié sur Kafka.
+- Consultation : `GET /api/sagas/{id}` et `GET /api/sagas`.
+
+Les adresses des participants viennent de l'environnement (`ORDERS_URL`, `PAYMENTS_URL`, `SHIPPING_URL`). Pour le test, ces variables pointent vers des participants qui reproduisent les contrats REST d'Orders, Payments et Shipping (`tests/lab8/participants/`). En déploiement d'équipe, il suffit de les faire pointer vers les vrais services.
+
+Résultats (`tests/lab8/03_saga.log`) :
+
+| Scénario | Réponse | État final | Compensations | Stock produit 1 |
+|---|---|---|---|---|
+| Commande normale | 201 | `COMPLETED` | aucune | 5 → 3 |
+| Stock insuffisant | 409 | `FAILED` à `CREATE_ORDER` | rien à compenser | inchangé |
+| Paiement refusé | 402 | `COMPENSATED` | commande annulée, stock libéré | inchangé |
+| Shipping indisponible après paiement | 503 | `COMPENSATED` | remboursement, puis annulation de la commande | inchangé |
+| Token invalide | 401 | `FAILED` à `VERIFY_USER` | rien à compenser | inchangé |
+
+### Problème 3 — CQRS et agrégation par événements
+
+**12.**
+- a. **Pourquoi ne pas interroger directement les bases des autres microservices :**
+  - le tableau de bord dépendrait du schéma interne de chaque service : un renommage de colonne le casserait ;
+  - il faudrait partager des identifiants de base entre équipes ;
+  - les technologies diffèrent (PostgreSQL, MySQL, SQLite), et aucune jointure n'est possible entre elles ;
+  - les requêtes d'agrégation chargeraient les bases transactionnelles ;
+  - la panne d'un service rendrait le tableau de bord indisponible.
+
+  Tout cela casse l'indépendance des microservices.
+- b. **Ce qu'apporte CQRS :** on sépare le côté écriture du côté lecture. Les écritures restent dans la base de chaque service. Les lectures du tableau de bord passent par une base dédiée (le Read Model), organisée exactement pour l'affichage, et alimentée par les événements que publient les services. Le tableau de bord n'interroge que sa propre base. Le prix à payer : il est cohérent à terme, avec quelques secondes de décalage.
+- c. **Informations affichées :**
+  - utilisateurs inscrits, nombre de connexions, sessions ouvertes (Auth) ;
+  - commandes passées, abouties, compensées et échouées, chiffre d'affaires des commandes abouties (Saga) ;
+  - expéditions par statut (Shipping) ;
+  - produits les plus consultés (Catalog) ;
+  - date du dernier événement traité.
+
+**13. Événements publiés par AUTH**
+- a. **Opérations qui modifient ces informations :**
+  - `INSERT` dans `users` (inscription) : événement `UserRegistered` ;
+  - `INSERT` dans `revoked_tokens` (déconnexion, première révocation seulement) : événement `UserLoggedOut` ;
+  - le login n'écrit pas en base mais ouvre une session : événement `UserLoggedIn`.
+
+  La suppression des tokens expirés ne change aucune information affichée, et AUTH n'a pas d'opération de modification ou de suppression d'utilisateur.
+- b. Chaque événement est publié après le commit de la transaction : jamais d'événement pour une écriture annulée. `UserRegistered` porte maintenant le rôle de l'utilisateur. Le contrat ne contient toujours ni email, ni mot de passe, ni token.
+
+  Limite connue : si Kafka est indisponible au moment du commit, l'événement est perdu. Le pattern Transactional Outbox y répondrait, en enregistrant l'événement dans la même transaction et en le publiant ensuite.
+
+**14. Service `dashboard-service`**
+- a. **Read Model :** base PostgreSQL `dashboard_db`, avec les tables :
+  - `users_view`, `orders_view`, `shipments_view`, `products_view` ;
+  - `processed_events`, pour ne jamais compter deux fois un événement.
+- b. **Consommateur Kafka :**
+  - il écoute `auth-events`, `order-saga-events`, `shipping-events` et `ecommerce.events`, dans les formats publiés par AUTH, la Saga, Shipping et Catalog ;
+  - chaque événement met à jour le Read Model dans une transaction ;
+  - l'offset n'est validé qu'après cette mise à jour (livraison « au moins une fois ») ;
+  - un événement déjà traité est ignoré grâce à son identifiant.
+- c. **Endpoint `GET /api/dashboard`**, résultat obtenu (`tests/lab8/04_cqrs_dashboard.log`) :
+
+```json
+{
+  "users": {"registered": 2, "logins": 3, "openSessions": 2},
+  "orders": {"total": 5, "completed": 1, "compensated": 2, "failed": 2, "revenue": 200.0},
+  "shipments": {"total": 2, "byStatus": {"PREPARING": 1, "SHIPPED": 1}},
+  "topProducts": [{"productId": "1", "consultations": 2}, {"productId": "2", "consultations": 1}]
+}
+```
+
+Après une nouvelle inscription et une nouvelle commande, le tableau de bord passe à 3 inscrits et 6 commandes, pour un chiffre d'affaires de 250, sans aucun appel aux autres services. Après un redémarrage du service, les chiffres restent identiques : les événements relus ne sont pas comptés deux fois.
+
+L'utilisateur migré au Problème 1 apparaît dans les connexions mais pas dans les inscriptions : il s'était inscrit avant la création de ce topic Kafka. Les événements Shipping et Catalog du test ont été publiés au format exact de ces services.

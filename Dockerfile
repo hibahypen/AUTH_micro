@@ -21,19 +21,16 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Q5a - Seuls les fichiers necessaires a l'execution
-COPY main.py events.py analytics_consumer.py ./
+COPY main.py events.py analytics_consumer.py migrate_sqlite_to_postgres.py ./
 
-# Utilisateur non-root + dossier de la base SQLite (volume, Q12).
-# /app/data : convention commune de l'equipe dans compose.yaml.
-RUN useradd --create-home --uid 10001 appuser \
-    && mkdir -p /app/data \
-    && chown appuser:appuser /app/data
+# Utilisateur non-root
+RUN useradd --create-home --uid 10001 appuser
 USER appuser
 
 # Configuration par defaut pour un deploiement conteneurise.
-# AUTH_JWT_SECRET n'est JAMAIS dans l'image : il est fourni au lancement.
-ENV AUTH_DB_PATH=/app/data/auth.db \
-    KAFKA_BOOTSTRAP_SERVERS=kafka:9092 \
+# LAB 8 : les donnees sont dans PostgreSQL (DATABASE_URL), plus dans un fichier.
+# AUTH_JWT_SECRET et le mot de passe de la base ne sont JAMAIS dans l'image.
+ENV KAFKA_BOOTSTRAP_SERVERS=kafka:9092 \
     AUTH_KAFKA_TOPIC=auth-events \
     SERVICE_NAME=auth-service
 
