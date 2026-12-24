@@ -1,0 +1,42 @@
+Probleme 3 - mTLS entre le Gateway (client) et AUTH (serveur), Q10
+
+===== Depuis le reseau des conteneurs (curl) =====
+a. certificat valide (api-gateway)
+{"service":"MSOA Authentication Service","status":"running","port":8443,"communication":["REST","Kafka Event Streaming"],"database":"PostgreSQL","jwt":"RS256","tls":true,"kafka_topic":"auth-events"} [exit 0]
+b. aucun certificat
+curl: (56) OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0
+ [exit 56]
+c. certificat non approuve (Rogue CA)
+curl: (56) Recv failure: Connection reset by peer
+ [exit 56]
+HTTP en clair vers le port mTLS
+curl: (52) Empty reply from server
+ [exit 52]
+
+===== Depuis la machine hote (Python ssl) =====
+
+== Q10a - certificat client valide (api-gateway, signe par la CA interne) ==
+  TLSv1.3 TLS_AES_256_GCM_SHA384, serveur CN=auth-service
+  HTTP/1.1 200 OK {"service":"MSOA Authentication Service","status":"running","port":null,"communication":["REST","Kafka Event Streaming"],"database":"PostgreSQL","jwt":"RS256","tls":true,"kafka_topic":"auth-events"}
+  PASS  attendu accepte, obtenu accepte
+
+== Q10b - aucun certificat client ==
+  connexion refusee : AUTH ferme la connexion pendant la poignee de main TLS, aucune requete HTTP n'atteint l'application (ConnectionError: connexion fermee par le serveur, aucune reponse)
+  PASS  attendu refuse, obtenu refuse
+
+== Q10c - certificat non approuve (CN=orders-service, signe par Rogue CA) ==
+  connexion refusee : AUTH ferme la connexion pendant la poignee de main TLS, aucune requete HTTP n'atteint l'application (ConnectionError: connexion fermee par le serveur, aucune reponse)
+  PASS  attendu refuse, obtenu refuse
+
+== Serveur presente par AUTH ==
+  PASS  le client refuse un serveur signe par une autre CA : [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1028)
+
+== HTTP en clair sur le port mTLS ==
+  refuse : RemoteProtocolError
+
+5/5 verifications reussies
+
+===== Le Gateway et les services obtiennent la cle publique via mTLS =====
+auth-service-1  | INFO:     172.23.0.1:38662 - "GET /.well-known/jwks.json HTTP/1.1" 200 OK
+auth-service-1  | INFO:     172.23.0.5:35848 - "GET /.well-known/jwks.json HTTP/1.1" 200 OK
+auth-service-1  | INFO:     172.23.0.3:59364 - "GET /.well-known/jwks.json HTTP/1.1" 200 OK

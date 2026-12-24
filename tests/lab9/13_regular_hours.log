@@ -1,0 +1,94 @@
+
+===== Q3 - Heures normales : objectif 40m par Pod avec 3 replicas =====
+horizontalpodautoscaler.autoscaling "auth-service" deleted from default namespace
+Debit 0.40 login/s :
+  mesure 1 : 89 m sur 3 Pods
+  mesure 2 : 160 m sur 3 Pods
+  mesure 3 : 164 m sur 3 Pods
+Utilisation mesuree avant l'HPA (Q1b) : 45 m par Pod = 22 % de la requete (200m)
+$ kubectl apply -f k8s/hpa.yaml
+horizontalpodautoscaler.autoscaling/auth-service created
+$ kubectl get hpa / kubectl top pods (toutes les 20 s)
+--- 12:49:15
+auth-service   Deployment/auth-service   cpu: 22%/70%   1     6     3     1s
+auth-service-66bdc55bc-kx9np   60m   50Mi   
+auth-service-66bdc55bc-nmxkd   73m   47Mi   
+auth-service-66bdc55bc-rgtpf   4m    49Mi   
+--- 12:49:36
+auth-service   Deployment/auth-service   cpu: 24%/70%   1     6     3     21s
+auth-service-66bdc55bc-kx9np   83m   50Mi   
+auth-service-66bdc55bc-nmxkd   33m   47Mi   
+auth-service-66bdc55bc-rgtpf   28m   49Mi   
+--- 12:49:56
+auth-service   Deployment/auth-service   cpu: 21%/70%   1     6     3     42s
+auth-service-66bdc55bc-kx9np   33m   50Mi   
+auth-service-66bdc55bc-nmxkd   55m   48Mi   
+auth-service-66bdc55bc-rgtpf   19m   49Mi   
+--- 12:50:17
+auth-service   Deployment/auth-service   cpu: 22%/70%   1     6     3     62s
+auth-service-66bdc55bc-kx9np   33m   50Mi   
+auth-service-66bdc55bc-nmxkd   53m   47Mi   
+auth-service-66bdc55bc-rgtpf   49m   49Mi   
+--- 12:50:37
+auth-service   Deployment/auth-service   cpu: 14%/70%   1     6     3     83s
+auth-service-66bdc55bc-kx9np   55m   50Mi   
+auth-service-66bdc55bc-nmxkd   32m   47Mi   
+auth-service-66bdc55bc-rgtpf   47m   49Mi   
+--- 12:50:58
+auth-service   Deployment/auth-service   cpu: 22%/70%   1     6     3     103s
+auth-service-66bdc55bc-kx9np   29m   50Mi   
+auth-service-66bdc55bc-nmxkd   97m   47Mi   
+auth-service-66bdc55bc-rgtpf   3m    49Mi   
+--- 12:51:19
+auth-service   Deployment/auth-service   cpu: 17%/70%   1     6     3     2m4s
+auth-service-66bdc55bc-nmxkd   53m   47Mi   
+auth-service-66bdc55bc-rgtpf   3m    49Mi   
+--- 12:51:39
+auth-service   Deployment/auth-service   cpu: 20%/70%   1     6     2     2m24s
+auth-service-66bdc55bc-nmxkd   63m   47Mi   
+--- 12:52:00
+auth-service   Deployment/auth-service   cpu: 31%/70%   1     6     1     2m45s
+auth-service-66bdc55bc-nmxkd   117m   47Mi   
+--- 12:52:20
+auth-service   Deployment/auth-service   cpu: 58%/70%   1     6     1     3m5s
+auth-service-66bdc55bc-nmxkd   117m   47Mi   
+--- 12:52:41
+auth-service   Deployment/auth-service   cpu: 58%/70%   1     6     1     3m26s
+auth-service-66bdc55bc-nmxkd   118m   47Mi   
+--- 12:53:01
+auth-service   Deployment/auth-service   cpu: 59%/70%   1     6     1     3m46s
+auth-service-66bdc55bc-nmxkd   118m   47Mi   
+--- 12:53:22
+auth-service   Deployment/auth-service   cpu: 56%/70%   1     6     1     4m7s
+auth-service-66bdc55bc-nmxkd   131m   47Mi   
+--- 12:53:42
+auth-service   Deployment/auth-service   cpu: 65%/70%   1     6     1     4m27s
+auth-service-66bdc55bc-nmxkd   128m   112Mi   
+--- 12:54:03
+auth-service   Deployment/auth-service   cpu: 77%/70%   1     6     1     4m48s
+auth-service-66bdc55bc-nmxkd   154m   47Mi   
+--- 12:54:23
+auth-service   Deployment/auth-service   cpu: 71%/70%   1     6     1     5m8s
+auth-service-66bdc55bc-nmxkd   101m   47Mi   
+--- 12:54:44
+auth-service   Deployment/auth-service   cpu: 50%/70%   1     6     1     5m29s
+auth-service-66bdc55bc-nmxkd   131m   111Mi   
+--- 12:55:04
+auth-service   Deployment/auth-service   cpu: 65%/70%   1     6     1     5m49s
+auth-service-66bdc55bc-nmxkd   130m   47Mi   
+
+===== Etat final =====
+$ kubectl get hpa auth-service
+NAME           REFERENCE                 TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+auth-service   Deployment/auth-service   cpu: 58%/70%   1         6         1          6m10s
+$ kubectl get deployment auth-service
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+auth-service   1/1     1            1           31m
+$ kubectl top pods -l app=auth-service
+NAME                           CPU(cores)   MEMORY(bytes)   
+auth-service-66bdc55bc-nmxkd   121m         47Mi            
+Events:
+  Type    Reason             Age    From                       Message
+  ----    ------             ----   ----                       -------
+  Normal  SuccessfulRescale  4m11s  horizontal-pod-autoscaler  New size: 2; reason: All metrics below target
+  Normal  SuccessfulRescale  3m56s  horizontal-pod-autoscaler  New size: 1; reason: All metrics below target

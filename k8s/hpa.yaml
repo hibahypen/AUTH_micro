@@ -1,0 +1,36 @@
+# LAB 9 - Q2 : mise a l'echelle horizontale selon l'utilisation CPU.
+# desiredReplicas = ceil(currentReplicas * utilisationActuelle / 70)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: auth-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: auth-service
+  minReplicas: 1
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    # Montee immediate : le pic de 20 h ne doit pas attendre.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 15
+    # Descente apres 2 min de charge stable (300 s par defaut) : evite de
+    # retirer des Pods sur un creux passager pendant la vente flash.
+    scaleDown:
+      stabilizationWindowSeconds: 120
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 15

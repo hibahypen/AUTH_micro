@@ -1,17 +1,5 @@
-# Stockage SQLite partage par les 3 replicas (cluster local a un noeud).
-# Sans ce volume, chaque Pod aurait sa propre base : un utilisateur inscrit
-# sur un Pod serait inconnu des deux autres.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: auth-data
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 1Gi
----
+# LAB 9 : AUTH sans etat local (donnees dans PostgreSQL, LAB 8), donc
+# chaque replica est interchangeable et l'HPA peut en ajouter ou en retirer.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,7 +7,7 @@ metadata:
   labels:
     app: auth-service
 spec:
-  replicas: 3
+  replicas: 3                 # valeur initiale ; ensuite pilotee par l'HPA
   selector:
     matchLabels:
       app: auth-service
@@ -30,38 +18,45 @@ spec:
     spec:
       containers:
         - name: auth-service
-          image: hibahypen1/auth-service:1.0
+          image: hibahypen1/auth-service:3.0
           ports:
             - containerPort: 8081
           env:
-            # Secret cree hors du depot :
-            # kubectl create secret generic auth-jwt --from-env-file=.env
-            - name: AUTH_JWT_SECRET
+            - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: auth-jwt
-                  key: AUTH_JWT_SECRET
-            - name: AUTH_DB_PATH
-              value: /app/data/auth.db
-            - name: KAFKA_BOOTSTRAP_SERVERS
-              value: kafka:9092
-            - name: AUTH_KAFKA_TOPIC
-              value: auth-events
+                  name: auth-db
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://auth:$(POSTGRES_PASSWORD)@auth-db:5432/auth_db
+            # Cle privee JWT montee depuis un Secret (hors du depot) :
+            #   kubectl create secret generic auth-jwt-key --from-file=jwt_private.pem
+            - name: AUTH_JWT_PRIVATE_KEY_FILE
+              value: /etc/auth/jwt/jwt_private.pem
+            # Pas de Kafka dans ce cluster
+            - name: AUTH_EVENTS_ENABLED
+              value: "false"
             - name: SERVICE_NAME
               value: auth-service
-          # Mesure (docker stats) : ~42 MiB et ~0 % CPU au repos ; chaque
-          # hachage Argon2 (login/register) reserve 64 MiB et sature un coeur.
+          # L'HPA calcule l'utilisation CPU par rapport a la requete :
+          # 200m par Pod (valeur de l'enonce).
           resources:
             requests:
-              cpu: 250m
+              cpu: 200m
               memory: 128Mi
             limits:
               cpu: "1"
               memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8081
+            periodSeconds: 5
           volumeMounts:
-            - name: auth-data
-              mountPath: /app/data
+            - name: jwt-key
+              mountPath: /etc/auth/jwt
+              readOnly: true
       volumes:
-        - name: auth-data
-          persistentVolumeClaim:
-            claimName: auth-data
+        - name: jwt-key
+          secret:
+            secretName: auth-jwt-key

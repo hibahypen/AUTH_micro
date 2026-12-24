@@ -1,0 +1,5 @@
+# Contexte = racine du depot : seuls ces fichiers entrent dans l'image
+*
+!gateway/main.py
+!gateway/requirements.txt
+!security/

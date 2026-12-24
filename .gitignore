@@ -4,3 +4,8 @@ __pycache__/
 .env
 auth.db
 auth.db-*
+# LAB 9 : cles privees et certificats generes localement
+certs/
+tests/lab9/.state.json
+tests/lab9/.rates
+tests/lab9/.done*

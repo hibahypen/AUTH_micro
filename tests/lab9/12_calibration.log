@@ -1,0 +1,8 @@
+
+===== Calibration (3 replicas, sans HPA, 1.5 login/s) =====
+mesure 1 : 449 m au total sur 3 Pods
+mesure 2 : 505 m au total sur 3 Pods
+mesure 3 : 406 m au total sur 3 Pods
+cout CPU d'un login = 0.3022 s
+heures normales : 3 x 40m  = 120m -> 0.40 login/s
+vente flash     : 3 x 180m = 540m -> 1.79 login/s

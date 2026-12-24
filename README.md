@@ -513,3 +513,275 @@ Résultats (`tests/lab8/03_saga.log`) :
 Après une nouvelle inscription et une nouvelle commande, le tableau de bord passe à 3 inscrits et 6 commandes, pour un chiffre d'affaires de 250, sans aucun appel aux autres services. Après un redémarrage du service, les chiffres restent identiques : les événements relus ne sont pas comptés deux fois.
 
 L'utilisateur migré au Problème 1 apparaît dans les connexions mais pas dans les inscriptions : il s'était inscrit avant la création de ce topic Kafka. Les événements Shipping et Catalog du test ont été publiés au format exact de ces services.
+
+## LAB 9 — Résilience et sécurité des microservices
+
+| Problème | Emplacement |
+|---|---|
+| 1. Mise à l'échelle automatique | `k8s/hpa.yaml`, `k8s/deployment.yaml`, `k8s/postgres.yaml`, `k8s/load-generator.yaml` |
+| 2. JWT | `main.py` (émission RS256, JWKS, rôles), `security/jwt_guard.py` (validation locale), `gateway/main.py` |
+| 3. mTLS | `serve.py`, `compose.lab9.yaml`, `tests/lab9/gen_certs.sh` |
+| 4. OAuth 2.0 | `main.py` (`/api/auth/oauth/clients`, `/api/auth/oauth/token`) |
+| Tests et résultats | `tests/lab9/` (scripts et sorties `*.log`) |
+
+Image Docker Hub : `hibahypen1/auth-service:3.0`.
+
+Les clés et certificats sont générés en local et ne sont jamais versionnés :
+- génération : `bash tests/lab9/gen_certs.sh certs` (le dossier `certs/` est dans `.gitignore`) ;
+- lancement des Problèmes 2 à 4 : `docker compose -f compose.lab9.yaml up -d --build` ;
+- Problème 1 : `bash tests/lab9/run_problem1.sh`.
+
+### Problème 1 — Adaptation aux variations de charge
+
+**1.a. Choix : HPA seul.**
+- La vente flash augmente le **nombre de requêtes**, pas le coût de chacune. Il faut donc plus de Pods, pas des Pods plus gros.
+- AUTH est sans état : les utilisateurs sont dans PostgreSQL (LAB 8), et les sessions sont dans le JWT. N'importe quel replica peut répondre à n'importe quelle requête, donc on peut en ajouter ou en retirer à chaud.
+- Le VPA ne convient pas ici :
+  - pour changer les ressources d'un Pod, il le recrée, ce qui coupe des connexions au pire moment (20 h) ;
+  - il reste limité à la taille d'un nœud ;
+  - activé en même temps qu'un HPA sur le CPU, il crée un conflit : l'HPA calcule l'utilisation par rapport à la requête CPU, que le VPA modifie en permanence.
+- Le VPA reste utile en mode recommandation (`updateMode: "Off"`), pour vérifier hors production si la requête de 200m est bien dimensionnée.
+
+**1.b. Utilisation CPU moyenne** (utilisation = consommation / requête)
+- Heures normales : 40m / 200m = **20 %**
+- Vente flash : 180m / 200m = **90 %**
+
+**1.c. Nombre de replicas souhaité**, avec la formule de l'HPA : `desired = ceil(current × utilisation / cible)`
+- Heures normales : ceil(3 × 20 / 70) = ceil(0,857) = **1 replica**. Toute la charge (3 × 40m = 120m) passe alors sur ce Pod, soit 60 % : il n'y a pas de nouvelle remontée.
+- Vente flash : ceil(3 × 90 / 70) = ceil(3,857) = **4 replicas**. La charge totale (540m) se répartit à 135m par Pod, soit 67,5 % : la situation est stable, sous la cible de 70 %.
+
+Les deux valeurs restent dans les bornes 1–6.
+
+**2. Manifests**
+- `k8s/deployment.yaml` : 3 replicas au départ et une requête de `cpu: 200m`. C'est la référence de calcul de l'HPA.
+  - Une readiness probe garantit qu'un nouveau Pod ne reçoit du trafic qu'une fois prêt.
+  - La clé privée JWT est montée depuis un Secret.
+- `k8s/postgres.yaml` : la base d'AUTH, dont dépendent tous les replicas.
+- `k8s/hpa.yaml` : `autoscaling/v2`, de 1 à 6 replicas, avec une cible de 70 % de CPU.
+  - Montée immédiate : jusqu'à 4 Pods ajoutés toutes les 15 s.
+  - Descente seulement après 120 s de charge stable : on ne retire pas de Pods sur un creux passager pendant la vente.
+  - En production, on garderait la fenêtre par défaut de 300 s.
+- **metrics-server** : il fournit à l'HPA la consommation CPU des Pods.
+- `k8s/load-generator.yaml` : la simulation de charge. Chaque requête est un login, dont la vérification Argon2 consomme du CPU, envoyé à débit constant (`RATE`).
+  - Le script commence par une calibration : il mesure le coût CPU d'un login.
+  - Il en déduit le débit qui reproduit 40m, puis 180m par Pod avec 3 replicas.
+
+**3. Observation** (`tests/lab9/13_regular_hours.log`, `tests/lab9/14_flash_sale.log`)
+
+Les deux scénarios suivent le même protocole :
+1. 3 replicas au départ ;
+2. application de la charge ;
+3. mesure de l'utilisation réelle ;
+4. création de l'HPA ;
+5. suivi pendant 6 minutes.
+
+Commandes : `kubectl top pods -l app=auth-service`, `kubectl get hpa auth-service`, `kubectl get deployment auth-service`, `kubectl describe hpa auth-service`.
+
+Calibration (`12_calibration.log`) : un login coûte 0,30 s de CPU. Il faut donc 0,40 login/s pour 120m (3 × 40m) et 1,79 login/s pour 540m (3 × 180m).
+
+| | Théorie (Q1) | Observé |
+|---|---|---|
+| Heures normales, consommation avec 3 replicas | 40m par Pod, soit 20 % | 45m par Pod, soit 22 % |
+| Heures normales, replicas | **1** | 3 → 2 → **1**, environ 2 min après la création de l'HPA (fenêtre de descente) ; le Pod restant tourne entre 50 et 65 % (théorie : 60 %) |
+| Vente flash, consommation avec 3 replicas | 180m par Pod, soit 90 % | 172m par Pod, soit 86 %, mesuré avant l'HPA ; 95 % lu par l'HPA à sa création |
+| Vente flash, replicas | **4** | 3 → **5**, puis stable à 5 Pods entre 47 et 66 % |
+
+**Heures normales : conforme à la théorie.**
+- Un pic à 77 % sur le Pod unique n'a pas déclenché de montée : l'HPA tolère un écart de 10 % autour de la cible (77 / 70 = 1,1).
+
+**Vente flash : un replica de plus que prévu.**
+- Le rapport théorique est 3 × 90 / 70 = 3,86, juste sous 4. Au-delà de 93,3 % d'utilisation, le calcul donne 5.
+- Chaque login est une rafale de CPU d'environ 0,3 s, donc la mesure fluctue d'environ ±10 % d'une fenêtre à l'autre. La première lecture de l'HPA (95 %) a donné ceil(3 × 95 / 70) = 5.
+- Avec 5 Pods à environ 53 % en moyenne, 4 suffiraient. Mais l'HPA retient la recommandation la plus haute des 120 dernières secondes, et des lectures entre 59 et 66 % redonnent 5 : il garde donc 5 Pods.
+- Ce comportement prudent est voulu pendant la vente. Avec 4 Pods, la marge sous la cible n'aurait été que de 2,5 points (67,5 % contre 70 %).
+- La charge totale observée (environ 5 × 53 % × 200m ≈ 530m) correspond bien aux 540m prévus.
+
+### Problème 2 — Sécurisation des requêtes clientes par JWT
+
+**4.a. Endpoints d'AUTH**
+
+| Endpoint | Accès | Autorisé |
+|---|---|---|
+| `POST /api/auth/register` | public | tout le monde |
+| `POST /api/auth/login` | public | tout le monde |
+| `POST /api/auth/logout` | public | révoque le token s'il est valide |
+| `POST /api/auth/oauth/token` | public | le client s'authentifie avec son secret (Problème 4) |
+| `GET /.well-known/jwks.json` | public | clé publique, utilisée par les autres services |
+| `GET /` | public | état du service |
+| `GET /api/auth/me` | protégé | tout utilisateur authentifié, pour son propre profil |
+| `GET /api/auth/users` | protégé | `ADMIN` |
+| `PATCH /api/auth/users/{id}/role` | protégé | `ADMIN` |
+| `POST /api/auth/oauth/clients` | protégé | `ADMIN` |
+
+Règles appliquées par les autres services pour les cas cités dans l'audit :
+- `GET /api/orders` : client authentifié, qui ne voit que ses propres commandes ; l'`ADMIN` les voit toutes ;
+- `PATCH /api/products/{id}/price` : `ADMIN` seulement ;
+- `GET /api/payments` : `ADMIN`, ou partenaire avec le scope `payments:read` ;
+- remboursement : `ADMIN`.
+
+**4.b. Claims, durée de validité et vérifications**
+
+Claims du token :
+- `sub` : identifiant de l'utilisateur ;
+- `role` : `CUSTOMER` ou `ADMIN` ;
+- `iss` : `msoa-auth` ;
+- `aud` : `msoa-ecommerce` ;
+- `iat`, `exp` ;
+- `jti` : identifiant unique, utilisé pour la révocation.
+
+L'en-tête contient `alg: RS256` et `kid`. Ni email, ni nom, ni mot de passe : le token est lisible par quiconque le possède.
+
+Validité : **15 minutes**.
+- Les services vérifient le token localement, sans demander à AUTH s'il a été révoqué. Une durée courte limite donc la fenêtre pendant laquelle un token déconnecté ou volé reste utilisable.
+- 15 minutes couvrent une session d'achat normale.
+
+Vérifications faites par chaque service :
+1. **Algorithme imposé à RS256.** On refuse `none` et `HS256`, sinon on s'expose à une attaque par confusion d'algorithme.
+2. **Signature** vérifiée avec la clé publique correspondant au `kid`.
+3. `exp` non dépassé, avec 30 s de tolérance d'horloge.
+4. `iss` et `aud` attendus, et présence de tous les claims obligatoires.
+5. **Autorisation** : vérification du rôle ou du scope, puis de la propriété de la ressource.
+
+AUTH ajoute deux contrôles : le `jti` ne doit pas être révoqué, et l'utilisateur doit toujours exister.
+
+La signature est **asymétrique** : seul AUTH détient la clé privée, et les autres services n'ont que la clé publique. Un service compromis ne peut donc pas fabriquer de tokens, ce qui serait possible avec un secret HS256 partagé.
+
+**4.c. Où valider, où autoriser**
+- **Le Gateway** valide le token : il rejette tôt (401) toute requête non authentifiée vers une route protégée, sans charger les services.
+- **Chaque microservice** valide à nouveau le token et prend lui-même la décision d'autorisation : rôle, scope, propriété (« sa » commande, « son » produit). Seul le service connaît ses données.
+
+Une requête peut contourner le Gateway : un appel depuis le réseau interne, un Pod compromis, un `port-forward`. Les tests sont donc faits aussi en accès direct (port 8096). Le Gateway n'est pas une frontière de confiance suffisante.
+
+**5. AUTH émet un JWT signé** (`main.py`)
+- Au login, AUTH signe le token en RS256 avec la clé privée (`AUTH_JWT_PRIVATE_KEY_FILE`, montée depuis un Secret).
+- La clé publique est publiée sur `/.well-known/jwks.json`, avec son `kid`.
+- La réponse du login garde son format : `{user, token}`.
+
+Exemple de token obtenu (`tests/lab9/21_jwt.log`) :
+
+```
+en-tete : {'alg': 'RS256', 'kid': '…', 'typ': 'JWT'}
+claims  : {'aud': 'msoa-ecommerce', 'exp': …, 'iat': …, 'iss': 'msoa-auth', 'jti': '…', 'role': 'CUSTOMER', 'sub': '…'}
+validite: 900 secondes
+```
+
+**6. Transmission et validation**
+- **Frontend :** `src/services/apiClient.js` envoie déjà `Authorization: Bearer <token>` sur chaque requête, avec la session enregistrée au login. Le format de réponse d'AUTH n'ayant pas changé, aucune modification n'est nécessaire. Un 401 (token expiré) remonte avec son statut, ce qui permet de renvoyer l'utilisateur vers la connexion.
+- **Gateway :**
+  - il vérifie le JWT sur toutes les routes sauf les routes publiques (login, register, logout, token OAuth, lecture du catalogue) ;
+  - il transmet l'en-tête `Authorization` intact ;
+  - les adresses des services viennent de `GATEWAY_ROUTES`.
+- **Microservices :** `security/jwt_guard.py` est le module commun à intégrer dans chaque service.
+  - Il télécharge une fois la clé publique d'AUTH et la garde en cache. Un `kid` inconnu déclenche un nouveau téléchargement, ce qui gère la rotation de clé.
+  - Il fournit `current_claims`, `require_role(...)` et `require_scope(...)`.
+  - Il n'appelle jamais AUTH pour valider une requête.
+- **Démonstration :** dans le test, il est intégré à des participants qui reproduisent les endpoints sensibles d'Orders, Catalog, Payments et Inventory (`tests/lab9/participants/`).
+
+**7. Résultats** (`tests/lab9/21_jwt.log`, 62/62)
+
+Chaque cas est testé via le Gateway **et** en accès direct au service.
+
+| Scénario | Commandes, prix, paiements, liste des utilisateurs | Explication |
+|---|---|---|
+| a. Sans JWT | **401** partout | aucune identité : le Gateway et le service refusent tous les deux |
+| b. Signature modifiée (rôle changé en `ADMIN`) | **401** | la signature ne correspond plus au contenu |
+| b. Signé par une autre clé | **401** | le token n'a pas été émis par AUTH |
+| b. Expiré | **401** `Token expired` | `exp` dépassé |
+| b. `alg=none` | **401** | algorithme refusé |
+| c. JWT valide, rôle `CUSTOMER` | commandes **200** (les siennes), prix **403**, paiements **403**, utilisateurs **403** | identité prouvée mais droits insuffisants : 403 et non 401 |
+| d. JWT valide, rôle `ADMIN` | **200** partout | rôle requis présent |
+
+Vérifications complémentaires :
+- un client lit sa propre commande (**200**), mais pas celle d'un autre client (**403**) ;
+- après un logout, `GET /api/auth/me` refuse le token révoqué (**401**). Le même token reste accepté par les autres services jusqu'à son expiration, car ils valident localement.
+
+Ce dernier point est le compromis accepté de la validation locale, borné par la durée de 15 minutes.
+
+### Problème 3 — Sécurisation des communications internes
+
+**8.a. Communications à protéger, autour d'AUTH**
+- **Gateway → AUTH :** les mots de passe (login, register) et les tokens y circulent. C'est la communication la plus sensible.
+- **Services → AUTH (JWKS) :** la clé publique n'est pas secrète, mais son intégrité est critique. Un attaquant placé au milieu qui la remplacerait par la sienne pourrait faire accepter ses propres tokens.
+- **Saga → AUTH :** vérification de l'utilisateur (LAB 8).
+- **AUTH → PostgreSQL et AUTH → Kafka :** les hachages de mots de passe et les événements y transitent. PostgreSQL et Kafka ont leur propre configuration TLS.
+
+**8.b. Certificats et confiance**
+- **Une autorité de certification interne (CA) :** c'est la racine de confiance. Sa clé privée sert seulement à signer et n'est distribuée à aucun service.
+- **Un certificat serveur pour AUTH :** usage `serverAuth`, SAN `DNS:auth-service`. Le client vérifie qu'il parle bien au service attendu.
+- **Un certificat client par service, avec sa propre identité :** `api-gateway`, `orders-service`, usage `clientAuth`. Un service ne partage jamais son certificat.
+- **La confiance :** chaque service reçoit le seul certificat de la CA comme magasin de confiance. Il accepte uniquement un pair dont le certificat a été signé par cette CA. Les deux côtés se vérifient mutuellement.
+- **Une durée de vie courte :** 90 jours pour les certificats des services. En production, cert-manager ou un service mesh (Istio, Linkerd) les émet et les renouvelle automatiquement.
+
+Pour le cas de l'audit (Shipping qui se fait passer pour Orders auprès de Payments), le mTLS fournit **l'identité prouvée** de l'appelant. Shipping ne peut pas présenter le certificat d'Orders sans sa clé privée. Payments doit ensuite **autoriser** par identité : seul `orders-service` peut demander un remboursement. Avec un mesh, c'est une `AuthorizationPolicy` basée sur cette identité.
+
+**9. Implémentation : mTLS entre le Gateway et AUTH**
+- `serve.py` démarre AUTH en HTTPS sur le port 8443 avec `ssl_cert_reqs=CERT_REQUIRED`. Un client sans certificat signé par la CA interne est refusé pendant la poignée de main TLS, avant d'atteindre l'application.
+- Le Gateway présente son certificat `api-gateway` pour toutes ses requêtes vers AUTH.
+- Le service participant présente `orders-service` pour récupérer la clé publique.
+- Dans `compose.lab9.yaml`, chaque conteneur ne reçoit que ses propres fichiers, sous forme de secrets en lecture seule. Aucun ne reçoit la clé de la CA.
+
+**10. Résultats** (`tests/lab9/22_mtls.log`)
+
+Les tests sont faits depuis le réseau des conteneurs (curl) et depuis la machine hôte (Python).
+
+| Tentative | Résultat | Explication |
+|---|---|---|
+| a. Certificat client valide (`api-gateway`) | **connexion établie**, TLS 1.3, HTTP 200 | les deux certificats sont vérifiés et le trafic est chiffré |
+| b. Aucun certificat client | **refusée** (curl : erreur 56, connexion fermée) | AUTH exige un certificat et ferme la connexion pendant la poignée de main ; aucune requête HTTP n'est traitée |
+| c. Certificat d'une CA non approuvée (`CN=orders-service`, signé par « Rogue CA ») | **refusée** (curl : erreur 56) | le nom `orders-service` ne prouve rien : seule compte la signature par la CA interne |
+
+Contrôles complémentaires :
+- un client qui ne fait pas confiance à la CA interne refuse le certificat d'AUTH : l'authentification se fait bien dans les deux sens ;
+- une requête HTTP en clair vers le port 8443 est rejetée.
+
+Comme le Gateway est le seul client accepté pour ces appels, la session de test du Problème 2 prouve aussi que le chemin chiffré fonctionne de bout en bout.
+
+### Problème 4 — Sécurisation des appels de services externes
+
+**11. Analyse des trois scénarios**
+
+| | Comptabilité | Gestion d'inventaire | Fournisseurs |
+|---|---|---|---|
+| a. Client | logiciel du cabinet comptable externe | système d'inventaire tiers | application de chaque fournisseur (un client OAuth par fournisseur) |
+| a. Propriétaire de la ressource | l'entreprise (données de paiement de la plateforme) | l'entreprise (stock) | le fournisseur pour ses fiches produit, dans le catalogue de l'entreprise |
+| a. Ressources protégées | paiements et transactions (Payments) | quantités en stock (Inventory) | produits du fournisseur (Catalog) |
+| b. Scopes | `payments:read` | `inventory:read`, `inventory:write` | `catalog:products:write` |
+| b. Restrictions | lecture seule : ni remboursement, ni commandes, ni comptes clients | stock seulement : ni prix, ni commandes, ni paiements | création de produits, et modification de **ses seuls** produits (`supplierId` = `sub` du token) ; pas de modification de prix réservée à l'`ADMIN` |
+| Flux | Client Credentials | Client Credentials | Client Credentials |
+
+Les trois accès sont des intégrations de machine à machine, continues et sans utilisateur présent : le flux adapté est **Client Credentials** (RFC 6749, section 4.4).
+
+Si un fournisseur passait par un portail web avec un employé connecté, on utiliserait Authorization Code avec PKCE, pour que l'employé consente lui-même à l'accès.
+
+Restrictions communes :
+- un client par partenaire, pour pouvoir révoquer un partenaire sans toucher aux autres ;
+- des tokens de 10 minutes ;
+- des secrets hachés (Argon2) ;
+- jamais d'identifiants internes ni de comptes utilisateurs partagés.
+
+**12. Implémentation**
+
+AUTH joue le rôle de **serveur d'autorisation** pour les trois scénarios.
+- `POST /api/auth/oauth/clients` (`ADMIN`) enregistre un partenaire et ses scopes autorisés. Le secret est affiché une seule fois, et seul son hachage est stocké.
+- `POST /api/auth/oauth/token` reçoit un formulaire `grant_type=client_credentials` (et `scope`, optionnel).
+  - Le client s'authentifie en HTTP Basic ou dans le formulaire.
+  - Il ne peut demander que des scopes qui lui ont été accordés, ou un sous-ensemble.
+  - AUTH renvoie un JWT signé avec la même clé, qui porte `scope` et `client_id` mais **aucun rôle utilisateur**.
+  - Les erreurs suivent la RFC : `invalid_client` (401), `invalid_scope` et `unsupported_grant_type` (400).
+- Les services ressources vérifient ces tokens avec `require_scope(...)` du même module `jwt_guard`.
+
+Résultats (`tests/lab9/23_oauth.log`, 31/31) :
+
+| Client | Autorisé | Refusé |
+|---|---|---|
+| Comptable (`payments:read`) | `GET /api/payments` **200** | remboursement **403**, stock **403**, commandes **403**, `GET /api/auth/me` **401** (ce n'est pas un utilisateur) |
+| Inventaire (`inventory:read inventory:write`) | `GET /api/stock` **200**, `PUT /api/stock/1` **200** | `PUT` avec un token réduit à `inventory:read` **403**, paiements **403**, prix **403** |
+| Fournisseur (`catalog:products:write`) | création **201**, modification de son produit **200** | modification par un autre fournisseur **403**, produit de la plateforme **403**, paiements **403** |
+| Demande de token | secret correct **200** | mauvais secret **401** `invalid_client`, scope non accordé **400** `invalid_scope`, `grant_type=password` **400** |
+
+Les mêmes refus s'appliquent en accès direct, sans le Gateway. Un `CUSTOMER` ne peut pas enregistrer de client OAuth (**403**).
+
+### Remarques
+- **Participants de test :** Orders, Catalog, Payments et Inventory sont représentés par des participants qui reproduisent les endpoints concernés (`tests/lab9/participants/`). Pour sécuriser les vrais services de l'équipe, il suffit d'y intégrer `security/jwt_guard.py` et de configurer `JWT_JWKS_URL`.
+- **Kafka :** il n'est pas déployé dans ces deux environnements de test, donc la publication d'événements y est désactivée (`AUTH_EVENTS_ENABLED=false`). Le comportement par défaut reste inchangé.
+- **Cluster :** le Problème 1 tourne sur un cluster local à un nœud, créé avec kind (`tests/lab9/09_cluster.log`).

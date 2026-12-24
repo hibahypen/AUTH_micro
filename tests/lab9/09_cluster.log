@@ -1,0 +1,7 @@
+
+===== Cluster kind msoa-lab9 =====
+$ kubectl config use-context kind-msoa-lab9
+Switched to context "kind-msoa-lab9".
+$ kubectl get nodes -o wide
+NAME                      STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION                              CONTAINER-RUNTIME
+msoa-lab9-control-plane   Ready    control-plane   23m   v1.37.0   172.19.0.5    <none>        Debian GNU/Linux 13 (trixie)   6.18.58.1-microsoft-standard-WSL2 (amd64)   containerd://2.3.4

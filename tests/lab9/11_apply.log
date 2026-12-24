@@ -1,0 +1,196 @@
+
+===== Image hibahypen1/auth-service:3.0 =====
+$ docker build -t hibahypen1/auth-service:3.0 .
+2026/12/24 12:45:24 http2: server: error reading preface from client //./pipe/dockerDesktopLinuxEngine: file has already been closed
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.73kB 0.0s done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.13-slim
+#2 DONE 0.6s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 528B done
+#3 DONE 0.0s
+
+#4 [1/6] FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+#4 resolve docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 28.45kB 0.0s done
+#5 DONE 0.0s
+
+#6 [2/6] WORKDIR /app
+#6 CACHED
+
+#7 [3/6] COPY requirements.txt .
+#7 CACHED
+
+#8 [4/6] RUN pip install --no-cache-dir -r requirements.txt
+#8 CACHED
+
+#9 [5/6] COPY main.py events.py serve.py analytics_consumer.py migrate_sqlite_to_postgres.py ./
+#9 CACHED
+
+#10 [6/6] RUN useradd --create-home --uid 10001 appuser
+#10 CACHED
+
+#11 exporting to image
+#11 exporting layers done
+#11 exporting manifest sha256:60b71322f160136090e5905f9b87bb8158dcb22b5f1b363d91ea019aaf76c484 done
+#11 exporting config sha256:b5859084c97cf989483e095a4c90be655ca7f36a6b5538a67c5d8b577cb8915e done
+#11 exporting attestation manifest sha256:a4a75598991d50f85af6b4688a965c0cf5561356553c2fea4591ee4d3b696d31 0.0s done
+#11 exporting manifest list sha256:37e039f5e2d837e419f80ceb43d929e89eb00e9c6e406ba1f36d2c34dec3bc82 0.0s done
+#11 naming to docker.io/hibahypen1/auth-service:3.0 done
+#11 unpacking to docker.io/hibahypen1/auth-service:3.0 0.0s done
+#11 DONE 0.2s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - SecretsUsedInArgOrEnv: Do not use ARG or ENV instructions for sensitive data (ENV "AUTH_KAFKA_TOPIC") (line 34)
+$ docker push hibahypen1/auth-service:3.0
+The push refers to repository [docker.io/hibahypen1/auth-service]
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+95e67d9a68c4: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Waiting
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+4eff9693f143: Waiting
+e85d5aaa67b7: Layer already exists
+95e67d9a68c4: Waiting
+4eff9693f143: Waiting
+95e67d9a68c4: Layer already exists
+44740977dfa3: Waiting
+a90b9bc2f0f8: Waiting
+753b4f57954a: Waiting
+7066f76e5eac: Waiting
+e127c0c6c251: Waiting
+6412bac4b93d: Waiting
+8adc3d6bfd7d: Waiting
+e127c0c6c251: Layer already exists
+6412bac4b93d: Layer already exists
+8adc3d6bfd7d: Layer already exists
+4eff9693f143: Layer already exists
+44740977dfa3: Layer already exists
+a90b9bc2f0f8: Layer already exists
+753b4f57954a: Waiting
+7066f76e5eac: Layer already exists
+753b4f57954a: Waiting
+753b4f57954a: Waiting
+753b4f57954a: Pushed
+3.0: digest: sha256:37e039f5e2d837e419f80ceb43d929e89eb00e9c6e406ba1f36d2c34dec3bc82 size: 856
+
+===== Secrets (hors depot) =====
+secret/auth-jwt-key unchanged
+
+===== kubectl apply =====
+$ kubectl apply -f k8s/postgres.yaml
+persistentvolumeclaim/auth-pgdata unchanged
+deployment.apps/auth-db unchanged
+service/auth-db unchanged
+$ kubectl rollout status deployment/auth-db --timeout=300s
+deployment "auth-db" successfully rolled out
+$ kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
+deployment.apps/auth-service configured
+service/auth-service unchanged
+$ kubectl rollout status deployment/auth-service --timeout=300s
+Waiting for deployment "auth-service" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "auth-service" rollout to finish: 2 of 3 updated replicas are available...
+deployment "auth-service" successfully rolled out
+$ kubectl apply -f k8s/load-generator.yaml
+configmap/load-generator unchanged
+deployment.apps/load-generator configured
+$ kubectl rollout status deployment/load-generator --timeout=300s
+Waiting for deployment "load-generator" rollout to finish: 0 of 1 updated replicas are available...
+deployment "load-generator" successfully rolled out
+$ kubectl get deploy,pods,svc -o wide
+NAME                             READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS     IMAGES                        SELECTOR
+deployment.apps/auth-db          1/1     1            1           22m   postgres       postgres:16                   app=auth-db
+deployment.apps/auth-service     3/3     3            3           21m   auth-service   hibahypen1/auth-service:3.0   app=auth-service
+deployment.apps/load-generator   1/1     1            1           21m   load           python:3.13-slim              app=load-generator
+
+NAME                                  READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
+pod/auth-db-5ddfd6bb59-qj5z6          1/1     Running   0          22m   10.244.0.8    msoa-lab9-control-plane   <none>           <none>
+pod/auth-service-66bdc55bc-kx9np      1/1     Running   0          9s    10.244.0.27   msoa-lab9-control-plane   <none>           <none>
+pod/auth-service-66bdc55bc-nmxkd      1/1     Running   0          21m   10.244.0.11   msoa-lab9-control-plane   <none>           <none>
+pod/auth-service-66bdc55bc-rgtpf      1/1     Running   0          9s    10.244.0.26   msoa-lab9-control-plane   <none>           <none>
+pod/load-generator-74b785659c-lv755   1/1     Running   0          1s    10.244.0.28   msoa-lab9-control-plane   <none>           <none>
+
+NAME                   TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)    AGE   SELECTOR
+service/auth-db        ClusterIP   10.96.176.80   <none>        5432/TCP   22m   app=auth-db
+service/auth-service   ClusterIP   10.96.16.32    <none>        8081/TCP   21m   app=auth-service
+service/kubernetes     ClusterIP   10.96.0.1      <none>        443/TCP    23m   <none>

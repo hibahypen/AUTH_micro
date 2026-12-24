@@ -11,7 +11,11 @@ logger = logging.getLogger(__name__)
 
 TOPIC = os.getenv("AUTH_KAFKA_TOPIC", "auth-events")
 
-producer = Producer({
+# LAB 9 : publication desactivable (cluster Kubernetes sans Kafka) ;
+# sans cela chaque login attendrait le delai de flush.
+ENABLED = os.getenv("AUTH_EVENTS_ENABLED", "true").lower() != "false"
+
+producer = None if not ENABLED else Producer({
     "bootstrap.servers": os.getenv(
         "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
     ),
@@ -23,6 +27,9 @@ producer = Producer({
 
 
 def publish_event(event_type, user_id, extra=None):
+    if not ENABLED:
+        return
+
     event = {
         "event_id": str(uuid4()),
         "event_type": event_type,

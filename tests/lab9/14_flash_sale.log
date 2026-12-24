@@ -1,0 +1,154 @@
+
+===== Q3 - Vente flash : objectif 180m par Pod avec 3 replicas =====
+horizontalpodautoscaler.autoscaling "auth-service" deleted from default namespace
+Debit 1.79 login/s :
+  mesure 1 : 525 m sur 3 Pods
+  mesure 2 : 460 m sur 3 Pods
+  mesure 3 : 570 m sur 3 Pods
+Utilisation mesuree avant l'HPA (Q1b) : 172 m par Pod = 86 % de la requete (200m)
+$ kubectl apply -f k8s/hpa.yaml
+horizontalpodautoscaler.autoscaling/auth-service created
+$ kubectl get hpa / kubectl top pods (toutes les 20 s)
+--- 12:59:04
+auth-service   Deployment/auth-service   cpu: 95%/70%   1     6     3     1s
+auth-service-66bdc55bc-cg5pq   175m   49Mi   
+auth-service-66bdc55bc-jjkks   214m   50Mi   
+auth-service-66bdc55bc-nmxkd   181m   47Mi   
+--- 12:59:24
+auth-service   Deployment/auth-service   cpu: 105%/70%   1     6     5     21s
+auth-service-66bdc55bc-cg5pq   115m   50Mi   
+auth-service-66bdc55bc-f88w5   51m    52Mi   
+auth-service-66bdc55bc-jjkks   164m   50Mi   
+auth-service-66bdc55bc-jwtzs   275m   51Mi   
+auth-service-66bdc55bc-nmxkd   207m   47Mi   
+--- 12:59:45
+auth-service   Deployment/auth-service   cpu: 81%/70%   1     6     5     42s
+auth-service-66bdc55bc-cg5pq   145m   49Mi   
+auth-service-66bdc55bc-f88w5   117m   52Mi   
+auth-service-66bdc55bc-jjkks   70m    50Mi   
+auth-service-66bdc55bc-jwtzs   83m    50Mi   
+auth-service-66bdc55bc-nmxkd   155m   47Mi   
+--- 13:00:06
+auth-service   Deployment/auth-service   cpu: 49%/70%   1     6     5     63s
+auth-service-66bdc55bc-cg5pq   123m   49Mi   
+auth-service-66bdc55bc-f88w5   117m   52Mi   
+auth-service-66bdc55bc-jjkks   75m    50Mi   
+auth-service-66bdc55bc-jwtzs   89m    50Mi   
+auth-service-66bdc55bc-nmxkd   91m    47Mi   
+--- 13:00:26
+auth-service   Deployment/auth-service   cpu: 57%/70%   1     6     5     84s
+auth-service-66bdc55bc-cg5pq   90m    49Mi   
+auth-service-66bdc55bc-f88w5   116m   52Mi   
+auth-service-66bdc55bc-jjkks   120m   50Mi   
+auth-service-66bdc55bc-jwtzs   105m   50Mi   
+auth-service-66bdc55bc-nmxkd   72m    47Mi   
+--- 13:00:47
+auth-service   Deployment/auth-service   cpu: 50%/70%   1     6     5     104s
+auth-service-66bdc55bc-cg5pq   121m   49Mi    
+auth-service-66bdc55bc-f88w5   119m   52Mi    
+auth-service-66bdc55bc-jjkks   108m   50Mi    
+auth-service-66bdc55bc-jwtzs   84m    115Mi   
+auth-service-66bdc55bc-nmxkd   87m    47Mi    
+--- 13:01:08
+auth-service   Deployment/auth-service   cpu: 59%/70%   1     6     5     2m5s
+auth-service-66bdc55bc-cg5pq   76m    49Mi   
+auth-service-66bdc55bc-f88w5   91m    52Mi   
+auth-service-66bdc55bc-jjkks   77m    50Mi   
+auth-service-66bdc55bc-jwtzs   144m   50Mi   
+auth-service-66bdc55bc-nmxkd   91m    47Mi   
+--- 13:01:28
+auth-service   Deployment/auth-service   cpu: 47%/70%   1     6     5     2m25s
+auth-service-66bdc55bc-cg5pq   157m   49Mi   
+auth-service-66bdc55bc-f88w5   39m    52Mi   
+auth-service-66bdc55bc-jjkks   100m   50Mi   
+auth-service-66bdc55bc-jwtzs   144m   50Mi   
+auth-service-66bdc55bc-nmxkd   100m   47Mi   
+--- 13:01:49
+auth-service   Deployment/auth-service   cpu: 49%/70%   1     6     5     2m46s
+auth-service-66bdc55bc-cg5pq   59m    49Mi   
+auth-service-66bdc55bc-f88w5   135m   52Mi   
+auth-service-66bdc55bc-jjkks   107m   50Mi   
+auth-service-66bdc55bc-jwtzs   137m   50Mi   
+auth-service-66bdc55bc-nmxkd   58m    47Mi   
+--- 13:02:09
+auth-service   Deployment/auth-service   cpu: 47%/70%   1     6     5     3m6s
+auth-service-66bdc55bc-cg5pq   105m   49Mi   
+auth-service-66bdc55bc-f88w5   102m   52Mi   
+auth-service-66bdc55bc-jjkks   130m   50Mi   
+auth-service-66bdc55bc-jwtzs   162m   50Mi   
+auth-service-66bdc55bc-nmxkd   72m    47Mi   
+--- 13:02:30
+auth-service   Deployment/auth-service   cpu: 57%/70%   1     6     5     3m27s
+auth-service-66bdc55bc-cg5pq   97m    49Mi   
+auth-service-66bdc55bc-f88w5   87m    52Mi   
+auth-service-66bdc55bc-jjkks   96m    50Mi   
+auth-service-66bdc55bc-jwtzs   100m   50Mi   
+auth-service-66bdc55bc-nmxkd   91m    47Mi   
+--- 13:02:50
+auth-service   Deployment/auth-service   cpu: 52%/70%   1     6     5     3m47s
+auth-service-66bdc55bc-cg5pq   97m    49Mi    
+auth-service-66bdc55bc-f88w5   94m    52Mi    
+auth-service-66bdc55bc-jjkks   56m    50Mi    
+auth-service-66bdc55bc-jwtzs   168m   50Mi    
+auth-service-66bdc55bc-nmxkd   109m   109Mi   
+--- 13:03:11
+auth-service   Deployment/auth-service   cpu: 53%/70%   1     6     5     4m8s
+auth-service-66bdc55bc-cg5pq   87m    49Mi    
+auth-service-66bdc55bc-f88w5   120m   116Mi   
+auth-service-66bdc55bc-jjkks   72m    79Mi    
+auth-service-66bdc55bc-jwtzs   142m   50Mi    
+auth-service-66bdc55bc-nmxkd   139m   47Mi    
+--- 13:03:31
+auth-service   Deployment/auth-service   cpu: 56%/70%   1     6     5     4m29s
+auth-service-66bdc55bc-cg5pq   57m    49Mi    
+auth-service-66bdc55bc-f88w5   120m   116Mi   
+auth-service-66bdc55bc-jjkks   169m   50Mi    
+auth-service-66bdc55bc-jwtzs   118m   86Mi    
+auth-service-66bdc55bc-nmxkd   194m   47Mi    
+--- 13:03:52
+auth-service   Deployment/auth-service   cpu: 70%/70%   1     6     5     4m49s
+auth-service-66bdc55bc-cg5pq   82m    49Mi   
+auth-service-66bdc55bc-f88w5   125m   52Mi   
+auth-service-66bdc55bc-jjkks   139m   50Mi   
+auth-service-66bdc55bc-jwtzs   209m   51Mi   
+auth-service-66bdc55bc-nmxkd   113m   47Mi   
+--- 13:04:13
+auth-service   Deployment/auth-service   cpu: 66%/70%   1     6     5     5m10s
+auth-service-66bdc55bc-cg5pq   29m    49Mi    
+auth-service-66bdc55bc-f88w5   85m    52Mi    
+auth-service-66bdc55bc-jjkks   132m   50Mi    
+auth-service-66bdc55bc-jwtzs   161m   50Mi    
+auth-service-66bdc55bc-nmxkd   111m   111Mi   
+--- 13:04:34
+auth-service   Deployment/auth-service   cpu: 51%/70%   1     6     5     5m31s
+auth-service-66bdc55bc-cg5pq   114m   49Mi   
+auth-service-66bdc55bc-f88w5   97m    52Mi   
+auth-service-66bdc55bc-jjkks   142m   50Mi   
+auth-service-66bdc55bc-jwtzs   187m   50Mi   
+auth-service-66bdc55bc-nmxkd   136m   47Mi   
+--- 13:04:54
+auth-service   Deployment/auth-service   cpu: 53%/70%   1     6     5     5m52s
+auth-service-66bdc55bc-cg5pq   121m   49Mi    
+auth-service-66bdc55bc-f88w5   60m    52Mi    
+auth-service-66bdc55bc-jjkks   161m   115Mi   
+auth-service-66bdc55bc-jwtzs   97m    50Mi    
+auth-service-66bdc55bc-nmxkd   177m   47Mi    
+
+===== Etat final =====
+$ kubectl get hpa auth-service
+NAME           REFERENCE                 TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+auth-service   Deployment/auth-service   cpu: 61%/70%   1         6         5          6m13s
+$ kubectl get deployment auth-service
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+auth-service   5/5     5            5           41m
+$ kubectl top pods -l app=auth-service
+NAME                           CPU(cores)   MEMORY(bytes)   
+auth-service-66bdc55bc-cg5pq   174m         49Mi            
+auth-service-66bdc55bc-f88w5   155m         52Mi            
+auth-service-66bdc55bc-jjkks   101m         50Mi            
+auth-service-66bdc55bc-jwtzs   218m         50Mi            
+auth-service-66bdc55bc-nmxkd   177m         47Mi            
+Events:
+  Type    Reason             Age    From                       Message
+  ----    ------             ----   ----                       -------
+  Normal  SuccessfulRescale  6m14s  horizontal-pod-autoscaler  New size: 5; reason: cpu resource utilization (percentage of request) above target

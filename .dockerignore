@@ -21,3 +21,8 @@ Dockerfile
 .git/
 gateway/
 API_CONTRACT_AUTH.md
+# LAB 9 : cles et certificats montes au lancement, jamais copies
+certs/
+security/
+k8s/
+_lab*/

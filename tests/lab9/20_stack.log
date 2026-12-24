@@ -1,0 +1,23 @@
+
+===== docker compose -f compose.lab9.yaml up -d --build =====
+ Container msoa-lab9-auth-db-1 Running 
+ Container msoa-lab9-participants-1 Recreate 
+ Container msoa-lab9-auth-service-1 Recreate 
+ Container msoa-lab9-participants-1 Recreated 
+ Container msoa-lab9-auth-service-1 Recreated 
+ Container msoa-lab9-gateway-1 Recreate 
+ Container msoa-lab9-gateway-1 Recreated 
+ Container msoa-lab9-participants-1 Starting 
+ Container msoa-lab9-auth-db-1 Waiting 
+ Container msoa-lab9-auth-db-1 Healthy 
+ Container msoa-lab9-auth-service-1 Starting 
+ Container msoa-lab9-participants-1 Started 
+ Container msoa-lab9-auth-service-1 Started 
+ Container msoa-lab9-gateway-1 Starting 
+ Container msoa-lab9-gateway-1 Started 
+Gateway -> AUTH : HTTP 401
+SERVICE        STATE     PORTS
+auth-db        running   127.0.0.1:5433->5432/tcp
+auth-service   running   127.0.0.1:8443->8443/tcp
+gateway        running   0.0.0.0:8095->8000/tcp, [::]:8095->8000/tcp
+participants   running   0.0.0.0:8096->8000/tcp, [::]:8096->8000/tcp

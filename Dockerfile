@@ -21,7 +21,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Q5a - Seuls les fichiers necessaires a l'execution
-COPY main.py events.py analytics_consumer.py migrate_sqlite_to_postgres.py ./
+COPY main.py events.py serve.py analytics_consumer.py migrate_sqlite_to_postgres.py ./
 
 # Utilisateur non-root
 RUN useradd --create-home --uid 10001 appuser
@@ -29,14 +29,15 @@ USER appuser
 
 # Configuration par defaut pour un deploiement conteneurise.
 # LAB 8 : les donnees sont dans PostgreSQL (DATABASE_URL), plus dans un fichier.
-# AUTH_JWT_SECRET et le mot de passe de la base ne sont JAMAIS dans l'image.
+# LAB 9 : la cle privee JWT, les certificats TLS et le mot de passe de la
+# base ne sont JAMAIS dans l'image (fichiers montes au demarrage).
 ENV KAFKA_BOOTSTRAP_SERVERS=kafka:9092 \
     AUTH_KAFKA_TOPIC=auth-events \
     SERVICE_NAME=auth-service
 
-# Q7a - Port d'ecoute (documentation ; la publication se fait avec -p)
-EXPOSE 8081
+# Q7a - Ports d'ecoute : 8081 en HTTP, 8443 en HTTPS avec mTLS (LAB 9)
+EXPOSE 8081 8443
 
-# Q7b - 0.0.0.0 : ecouter sur toutes les interfaces du conteneur
-# (127.0.0.1 rendrait le service injoignable depuis l'exterieur)
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8081"]
+# serve.py lance uvicorn sur 0.0.0.0 ; il active le mTLS seulement si
+# AUTH_TLS_CERT_FILE est defini.
+CMD ["python", "serve.py"]

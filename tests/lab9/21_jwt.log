@@ -1,0 +1,88 @@
+Probleme 2 - JWT (Q5 et Q7)
+== Q5 - JWT emis par AUTH (POST /api/auth/login) ==
+  en-tete : {'alg': 'RS256', 'kid': 'c2dc0d68dab23327', 'typ': 'JWT'}
+  claims  : {'aud': 'msoa-ecommerce', 'exp': 1798117050, 'iat': 1798116150, 'iss': 'msoa-auth', 'jti': '52b893c3-2449-43de-8749-0660177f53ff', 'role': 'CUSTOMER', 'sub': '0e18c884-5f47-43c1-a62d-8f1910c56f0e'}
+  validite: 900 secondes
+  JWKS    : [{'kty': 'RSA', 'key_ops': ['verify'], 'e': 'AQAB', 'kid': 'c2dc0d68dab23327', 'use': 'sig', 'alg': 'RS256'}]
+
+== Q7a - sans JWT ==
+  PASS  Gateway : GET   /api/orders                                attendu 401  obtenu 401  (message=Authentication required)
+  PASS  Direct service : GET   /api/orders                         attendu 401  obtenu 401  (detail=Authentication required)
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 401  obtenu 401  (message=Authentication required)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 401  obtenu 401  (detail=Authentication required)
+  PASS  Gateway : GET   /api/payments                              attendu 401  obtenu 401  (message=Authentication required)
+  PASS  Direct service : GET   /api/payments                       attendu 401  obtenu 401  (detail=Authentication required)
+  PASS  Gateway : GET   /api/auth/users                            attendu 401  obtenu 401  (message=Authentication required)
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 401  obtenu 401  (message=Authentication required)
+
+== Q7b - JWT invalide : signature modifiee (role ADMIN ajoute) ==
+  PASS  Gateway : GET   /api/orders                                attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : GET   /api/orders                         attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : GET   /api/payments                              attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : GET   /api/payments                       attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : GET   /api/auth/users                            attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 401  obtenu 401  (message=Invalid or expired token)
+
+== Q7b - JWT invalide : signe par une autre cle ==
+  PASS  Gateway : GET   /api/orders                                attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : GET   /api/orders                         attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : GET   /api/payments                              attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : GET   /api/payments                       attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : GET   /api/auth/users                            attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 401  obtenu 401  (message=Invalid or expired token)
+
+== Q7b - JWT invalide : expire ==
+  PASS  Gateway : GET   /api/orders                                attendu 401  obtenu 401  (message=Token expired)
+  PASS  Direct service : GET   /api/orders                         attendu 401  obtenu 401  (detail=Token expired)
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 401  obtenu 401  (message=Token expired)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 401  obtenu 401  (detail=Token expired)
+  PASS  Gateway : GET   /api/payments                              attendu 401  obtenu 401  (message=Token expired)
+  PASS  Direct service : GET   /api/payments                       attendu 401  obtenu 401  (detail=Token expired)
+  PASS  Gateway : GET   /api/auth/users                            attendu 401  obtenu 401  (message=Token expired)
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 401  obtenu 401  (message=Invalid or expired token)
+
+== Q7b - JWT invalide : alg=none ==
+  PASS  Gateway : GET   /api/orders                                attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : GET   /api/orders                         attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : GET   /api/payments                              attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct service : GET   /api/payments                       attendu 401  obtenu 401  (detail=Invalid token)
+  PASS  Gateway : GET   /api/auth/users                            attendu 401  obtenu 401  (message=Invalid token)
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 401  obtenu 401  (message=Invalid or expired token)
+
+== Q7c - JWT valide, role CUSTOMER ==
+  PASS  Gateway : GET   /api/orders                                attendu 200  obtenu 200  (1 element(s))
+  PASS  Direct service : GET   /api/orders                         attendu 200  obtenu 200  (1 element(s))
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 403  obtenu 403  (detail=Insufficient role)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 403  obtenu 403  (detail=Insufficient role)
+  PASS  Gateway : GET   /api/payments                              attendu 403  obtenu 403  (detail=Scope 'payments:read' required)
+  PASS  Direct service : GET   /api/payments                       attendu 403  obtenu 403  (detail=Scope 'payments:read' required)
+  PASS  Gateway : GET   /api/auth/users                            attendu 403  obtenu 403  (message=Administrator role required)
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 403  obtenu 403  (message=Administrator role required)
+
+== Q7d - JWT valide, role ADMIN ==
+  PASS  Gateway : GET   /api/orders                                attendu 200  obtenu 200  (1 element(s))
+  PASS  Direct service : GET   /api/orders                         attendu 200  obtenu 200  (1 element(s))
+  PASS  Gateway : PATCH /api/products/1/price                      attendu 200  obtenu 200  (id, name, price, supplierId)
+  PASS  Direct service : PATCH /api/products/1/price               attendu 200  obtenu 200  (id, name, price, supplierId)
+  PASS  Gateway : GET   /api/payments                              attendu 200  obtenu 200  (2 element(s))
+  PASS  Direct service : GET   /api/payments                       attendu 200  obtenu 200  (2 element(s))
+  PASS  Gateway : GET   /api/auth/users                            attendu 200  obtenu 200  (5 element(s))
+  PASS  Direct AUTH (mTLS) : GET   /api/auth/users                 attendu 200  obtenu 200  (5 element(s))
+
+== Q7c/d - propriete des ressources ==
+  PASS  client : sa propre commande                                attendu 200  obtenu 200  (id, userId, productId, quantity)
+  PASS  admin : toutes les commandes                               attendu 200  obtenu 200  (1 element(s))
+  PASS  autre client : commande d'un tiers                         attendu 403  obtenu 403  (detail=Not your order)
+  PASS  client : GET /api/auth/me                                  attendu 200  obtenu 200  (id, name, email, role)
+
+== Revocation (logout) ==
+  PASS  token revoque : GET /api/auth/me (verifie par AUTH)        attendu 401  obtenu 401  (message=Token has been revoked)
+  PASS  token revoque : GET /api/orders (validation locale)        attendu 200  obtenu 200  (1 element(s))
+
+62/62 verifications reussies

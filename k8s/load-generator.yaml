@@ -1,0 +1,86 @@
+# LAB 9 - Q2 : simulation de la charge. Chaque requete est un login
+# (verification Argon2, couteuse en CPU), envoye a un debit constant :
+#   kubectl set env deployment/load-generator RATE=<requetes/s>
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: load-generator
+data:
+  load.py: |
+    import json, os, threading, time, urllib.error, urllib.request
+    from collections import Counter
+
+    URL = os.getenv("TARGET_URL", "http://auth-service:8081")
+    EMAIL = os.getenv("LOAD_EMAIL", "load@example.com")
+    PASSWORD = os.getenv("LOAD_PASSWORD", "LoadTest123")
+    RATE = float(os.getenv("RATE", "0"))
+    codes = Counter()
+
+    def post(path, body):
+        request = urllib.request.Request(
+            URL + path, data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except Exception:
+            return 0
+
+    def login():
+        codes[post("/api/auth/login", {"email": EMAIL, "password": PASSWORD})] += 1
+
+    while post("/api/auth/register",
+               {"name": "Load", "email": EMAIL, "password": PASSWORD}) not in (201, 409):
+        time.sleep(2)
+
+    print(f"rate={RATE} req/s -> {URL}", flush=True)
+    if RATE <= 0:
+        while True:
+            time.sleep(3600)
+
+    interval, next_at, last = 1 / RATE, time.time(), time.time()
+    while True:
+        threading.Thread(target=login, daemon=True).start()
+        next_at += interval
+        time.sleep(max(0, next_at - time.time()))
+        if time.time() - last >= 30:
+            print(dict(codes), flush=True)
+            last = time.time()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: load-generator
+  template:
+    metadata:
+      labels:
+        app: load-generator
+    spec:
+      containers:
+        - name: load
+          image: python:3.13-slim
+          command: ["python", "-u", "/app/load.py"]
+          env:
+            - name: RATE
+              value: "0"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: script
+              mountPath: /app
+      volumes:
+        - name: script
+          configMap:
+            name: load-generator

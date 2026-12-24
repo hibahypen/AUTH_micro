@@ -1,5 +1,8 @@
 import os
 import json
+import base64
+import hashlib
+import secrets
 import threading
 import time
 import urllib.request
@@ -10,12 +13,14 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi import FastAPI, HTTPException, Depends, Request, Form
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 import psycopg
 from psycopg.rows import dict_row
 
@@ -29,19 +34,65 @@ load_dotenv(BASE_DIR / ".env")
 # Kafka Producer
 from events import publish_event, TOPIC as KAFKA_TOPIC
 
-SECRET_KEY = os.getenv("AUTH_JWT_SECRET")
-
-if not SECRET_KEY or len(SECRET_KEY) < 32:
-    raise RuntimeError(
-        "Configure AUTH_JWT_SECRET dans le fichier .env"
-    )
-
-ALGORITHM = "HS256"
+# LAB 9 : JWT signe en RS256 (cle asymetrique).
+# AUTH est le seul a detenir la cle privee ; les autres microservices
+# verifient la signature avec la cle publique publiee sur
+# /.well-known/jwks.json, sans appeler AUTH a chaque requete.
+ALGORITHM = "RS256"
+JWT_ISSUER = os.getenv("AUTH_JWT_ISSUER", "msoa-auth")
+JWT_AUDIENCE = os.getenv("AUTH_JWT_AUDIENCE", "msoa-ecommerce")
 
 # Externalized Configuration (LAB 5 - Q6) :
 # toutes les valeurs susceptibles de changer viennent de
 # l'environnement (.env), avec des valeurs par defaut locales.
-TOKEN_DURATION_HOURS = int(os.getenv("AUTH_TOKEN_HOURS", "8"))
+TOKEN_DURATION_MINUTES = int(os.getenv("AUTH_TOKEN_MINUTES", "15"))
+CLIENT_TOKEN_MINUTES = int(os.getenv("AUTH_CLIENT_TOKEN_MINUTES", "10"))
+
+ROLES = {"CUSTOMER", "ADMIN"}
+
+# Scopes OAuth 2.0 proposes aux partenaires externes (LAB 9 - Q11)
+SUPPORTED_SCOPES = {
+    "payments:read",
+    "inventory:read",
+    "inventory:write",
+    "catalog:products:write"
+}
+
+
+def load_private_key():
+    """Cle privee lue dans un fichier monte (Secret Kubernetes,
+    volume Docker). Sans fichier, une cle temporaire est generee :
+    acceptable en developpement avec une seule instance, jamais
+    avec plusieurs replicas (chacun signerait avec une cle differente)."""
+    path = os.getenv("AUTH_JWT_PRIVATE_KEY_FILE")
+
+    if path:
+        with open(path, "rb") as f:
+            return serialization.load_pem_private_key(
+                f.read(), password=None
+            )
+
+    print("AUTH_JWT_PRIVATE_KEY_FILE absent : cle RSA temporaire")
+    return rsa.generate_private_key(
+        public_exponent=65537, key_size=2048
+    )
+
+
+PRIVATE_KEY = load_private_key()
+PUBLIC_KEY = PRIVATE_KEY.public_key()
+
+_public_der = PUBLIC_KEY.public_bytes(
+    serialization.Encoding.DER,
+    serialization.PublicFormat.SubjectPublicKeyInfo
+)
+KEY_ID = hashlib.sha256(_public_der).hexdigest()[:16]
+
+_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(PUBLIC_KEY))
+JWKS = {
+    "keys": [
+        {**_jwk, "kid": KEY_ID, "use": "sig", "alg": ALGORITHM}
+    ]
+}
 
 # LAB 8 : PostgreSQL remplace le fichier SQLite local
 DATABASE_URL = os.getenv(
@@ -128,6 +179,17 @@ def init_database(retries=30, delay=2):
                     CREATE TABLE IF NOT EXISTS revoked_tokens (
                         jti TEXT PRIMARY KEY,
                         expires_at BIGINT NOT NULL
+                    )
+                """)
+
+                # LAB 9 : clients OAuth 2.0 (partenaires externes)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS oauth_clients (
+                        client_id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        secret_hash TEXT NOT NULL,
+                        scopes TEXT NOT NULL,
+                        created_at BIGINT NOT NULL
                     )
                 """)
             return
@@ -219,6 +281,15 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RoleUpdate(BaseModel):
+    role: str
+
+
+class ClientRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[str] = Field(min_length=1)
+
+
 # ======================================
 # 5. FONCTIONS UTILITAIRES
 # ======================================
@@ -252,22 +323,46 @@ def safe_user(user):
     }
 
 
-def create_token(user_id):
+def sign(claims, minutes):
     now = datetime.now(timezone.utc)
 
     payload = {
-        "sub": user_id,
+        "iss": JWT_ISSUER,
+        "aud": JWT_AUDIENCE,
         "jti": str(uuid4()),
         "iat": now,
-        "exp": now + timedelta(
-            hours=TOKEN_DURATION_HOURS
-        )
+        "exp": now + timedelta(minutes=minutes),
+        **claims
     }
 
     return jwt.encode(
         payload,
-        SECRET_KEY,
-        algorithm=ALGORITHM
+        PRIVATE_KEY,
+        algorithm=ALGORITHM,
+        headers={"kid": KEY_ID}
+    )
+
+
+def create_token(user):
+    # Claims necessaires a l'autorisation dans les autres services :
+    # sub (identite) et role (permissions). Pas d'email ni de nom.
+    return sign(
+        {"sub": user["id"], "role": user["role"]},
+        TOKEN_DURATION_MINUTES
+    )
+
+
+def decode_token(token):
+    # Verifications : signature RS256 (algorithme impose), exp, iat,
+    # emetteur et audience ; claims obligatoires presents.
+    return jwt.decode(
+        token,
+        PUBLIC_KEY,
+        algorithms=[ALGORITHM],
+        audience=JWT_AUDIENCE,
+        issuer=JWT_ISSUER,
+        leeway=30,
+        options={"require": ["exp", "iat", "sub", "jti", "iss", "aud"]}
     )
 
 
@@ -283,11 +378,7 @@ def get_current_session(
         )
 
     try:
-        payload = jwt.decode(
-            credentials.credentials,
-            SECRET_KEY,
-            algorithms=[ALGORITHM]
-        )
+        payload = decode_token(credentials.credentials)
 
         user_id = payload["sub"]
         jti = payload["jti"]
@@ -319,6 +410,17 @@ def get_current_session(
         )
 
     return user
+
+
+def require_admin(current_user=Depends(get_current_session)):
+    # 401 : identite inconnue ; 403 : identite connue, droits insuffisants
+    if current_user["role"] != "ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator role required"
+        )
+
+    return current_user
 
 
 # ======================================
@@ -420,7 +522,7 @@ def login(data: LoginRequest):
             detail="Invalid email or password"
         )
 
-    token = create_token(user["id"])
+    token = create_token(user)
 
     # KAFKA : publication apres connexion reussie
     publish_event("UserLoggedIn", user["id"])
@@ -456,11 +558,7 @@ def logout(
         return {"success": True}
 
     try:
-        payload = jwt.decode(
-            credentials.credentials,
-            SECRET_KEY,
-            algorithms=[ALGORITHM]
-        )
+        payload = decode_token(credentials.credentials)
 
     except jwt.InvalidTokenError:
         return {"success": True}
@@ -494,7 +592,181 @@ def logout(
 
 
 # ======================================
-# 11. ROOT - TEST SERVEUR
+# 11. ADMINISTRATION DES UTILISATEURS (ADMIN)
+# ======================================
+
+@app.get("/api/auth/users")
+def list_users(admin=Depends(require_admin)):
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT * FROM users ORDER BY email"
+        ).fetchall()
+
+    return [safe_user(row) for row in rows]
+
+
+@app.patch("/api/auth/users/{user_id}/role")
+def update_role(
+    user_id: str,
+    data: RoleUpdate,
+    admin=Depends(require_admin)
+):
+    role = data.role.strip().upper()
+
+    if role not in ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Role must be CUSTOMER or ADMIN"
+        )
+
+    with get_db() as db:
+        updated = db.execute(
+            "UPDATE users SET role = %s WHERE id = %s",
+            (role, user_id)
+        ).rowcount
+
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found"
+        )
+
+    # Le nouveau role s'applique aux prochains tokens (15 min max)
+    return safe_user(find_user_by_id(user_id))
+
+
+# ======================================
+# 12. CLE PUBLIQUE (JWKS)
+# ======================================
+
+@app.get("/.well-known/jwks.json")
+def jwks():
+    return JWKS
+
+
+# ======================================
+# 13. OAUTH 2.0 - CLIENT CREDENTIALS
+# ======================================
+
+def oauth_error(status, error, description):
+    headers = {"Cache-Control": "no-store"}
+
+    if status == 401:
+        headers["WWW-Authenticate"] = 'Basic realm="oauth"'
+
+    return JSONResponse(
+        status_code=status,
+        content={"error": error, "error_description": description},
+        headers=headers
+    )
+
+
+@app.post("/api/auth/oauth/clients", status_code=201)
+def create_client(data: ClientRequest, admin=Depends(require_admin)):
+    scopes = sorted(set(data.scopes))
+    unknown = [s for s in scopes if s not in SUPPORTED_SCOPES]
+
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown scopes: {', '.join(unknown)}"
+        )
+
+    client_id = f"partner-{uuid4().hex[:12]}"
+    client_secret = secrets.token_urlsafe(32)
+
+    with get_db() as db:
+        db.execute(
+            """INSERT INTO oauth_clients
+               (client_id, name, secret_hash, scopes, created_at)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (
+                client_id,
+                data.name.strip(),
+                password_hasher.hash(client_secret),
+                " ".join(scopes),
+                int(time.time())
+            )
+        )
+
+    # Le secret n'est montre qu'une seule fois ; seul son hachage est stocke
+    return {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "name": data.name.strip(),
+        "scopes": scopes
+    }
+
+
+@app.post("/api/auth/oauth/token")
+def oauth_token(
+    request: Request,
+    grant_type: str = Form(None),
+    scope: str = Form(None),
+    client_id: str = Form(None),
+    client_secret: str = Form(None)
+):
+    # Authentification du client : HTTP Basic (client_secret_basic)
+    # ou champs du formulaire (client_secret_post), RFC 6749 section 2.3
+    header = request.headers.get("authorization", "")
+
+    if header.lower().startswith("basic "):
+        try:
+            decoded = base64.b64decode(header[6:]).decode()
+            client_id, client_secret = decoded.split(":", 1)
+        except (ValueError, UnicodeDecodeError):
+            return oauth_error(401, "invalid_client", "Malformed credentials")
+
+    if grant_type != "client_credentials":
+        return oauth_error(
+            400, "unsupported_grant_type",
+            "Only client_credentials is supported"
+        )
+
+    if not client_id or not client_secret:
+        return oauth_error(401, "invalid_client", "Client authentication required")
+
+    with get_db() as db:
+        client = db.execute(
+            "SELECT * FROM oauth_clients WHERE client_id = %s",
+            (client_id,)
+        ).fetchone()
+
+    if client is None or not password_hasher.verify(
+        client_secret, client["secret_hash"]
+    ):
+        return oauth_error(401, "invalid_client", "Unknown client or wrong secret")
+
+    allowed = set(client["scopes"].split())
+    requested = set(scope.split()) if scope else allowed
+
+    if not requested <= allowed:
+        return oauth_error(
+            400, "invalid_scope",
+            f"Scopes not granted to this client: {' '.join(sorted(requested - allowed))}"
+        )
+
+    granted = " ".join(sorted(requested))
+
+    # Token d'application : pas de role utilisateur, seulement des scopes
+    token = sign(
+        {"sub": client_id, "client_id": client_id, "scope": granted},
+        CLIENT_TOKEN_MINUTES
+    )
+
+    return JSONResponse(
+        content={
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": CLIENT_TOKEN_MINUTES * 60,
+            "scope": granted
+        },
+        headers={"Cache-Control": "no-store"}
+    )
+
+
+# ======================================
+# 14. ROOT - TEST SERVEUR
 # ======================================
 
 @app.get("/")
@@ -508,5 +780,7 @@ def home(request: Request):
             "Kafka Event Streaming"
         ],
         "database": "PostgreSQL",
+        "jwt": ALGORITHM,
+        "tls": request.url.scheme == "https",
         "kafka_topic": KAFKA_TOPIC
     }
