@@ -118,12 +118,12 @@ Les scripts et les sorties de chaque lab sont dans `tests/` (`tests/lab7/`, `tes
 
 ### Partie I — Analyse
 
-1. **Une VM par microservice résout la portabilité, pas le problème de fond.** Chaque service serait livré avec son OS, son runtime et ses dépendances : on n'installe plus rien à la main sur le serveur. En revanche, il faut toujours construire, patcher et maintenir un OS complet par service. Avec six services, le Gateway et l'infrastructure (Kafka, RabbitMQ), cela fait une dizaine d'OS à gérer.
-2. **Limites des VM :**
-   - **Ressources :** chaque VM embarque un noyau, un OS invité et de la RAM réservée (de l'ordre du Go), même pour un service FastAPI qui consomme quelques dizaines de Mo.
-   - **Démarrage :** une VM démarre un OS complet, ce qui prend des dizaines de secondes à plusieurs minutes.
-   - **Scalabilité :** ajouter une instance revient à créer une nouvelle VM. C'est lourd, lent et coûteux sur un matériel limité, alors que le nombre d'instances doit augmenter.
-3. **Alternative : les conteneurs Docker.** Les conteneurs partagent le noyau de l'hôte et n'embarquent que le runtime et l'application. Chaque service reste isolé (processus, système de fichiers, réseau), et son image reste portable : elle tourne à l'identique partout où Docker est installé. On démarre une instance en une seconde environ, pour quelques dizaines de Mo, et on peut en lancer beaucoup sur une seule machine. Docker Compose orchestre l'ensemble de la plateforme.
+1. Une VM par microservice résout la portabilité, pas le problème de fond. Chaque service serait livré avec son OS, son runtime et ses dépendances : on n'installe plus rien à la main sur le serveur. En revanche, il faut toujours construire, patcher et maintenir un OS complet par service. Avec six services, le Gateway et l'infrastructure (Kafka, RabbitMQ), cela fait une dizaine d'OS à gérer.
+2. Limites des VM :
+   - Ressources : chaque VM embarque un noyau, un OS invité et de la RAM réservée (de l'ordre du Go), même pour un service FastAPI qui consomme quelques dizaines de Mo.
+   - Démarrage : une VM démarre un OS complet, ce qui prend des dizaines de secondes à plusieurs minutes.
+   - Scalabilité : ajouter une instance revient à créer une nouvelle VM. C'est lourd, lent et coûteux sur un matériel limité, alors que le nombre d'instances doit augmenter.
+3. Alternative : les conteneurs Docker. Les conteneurs partagent le noyau de l'hôte et n'embarquent que le runtime et l'application. Chaque service reste isolé (processus, système de fichiers, réseau), et son image reste portable : elle tourne à l'identique partout où Docker est installé. On démarre une instance en une seconde environ, pour quelques dizaines de Mo, et on peut en lancer beaucoup sur une seule machine. Docker Compose orchestre l'ensemble de la plateforme.
 
 ### Partie II — Dockerfile d'AUTH
 
@@ -136,11 +136,11 @@ Les scripts et les sorties de chaque lab sont dans `tests/` (`tests/lab7/`, `tes
 | 5b. `.dockerignore` | `.env` (secret JWT : ne doit jamais se retrouver dans une image publiée sur Docker Hub), `auth.db` (données locales, qui vivent dans un volume), `.venv` (binaires Windows, inutilisables sous Linux et volumineux), `__pycache__`, `tests/`, `.git`. Un contexte de build plus petit donne un build plus rapide et une image sans fuite de données |
 | 5c | `WORKDIR /app` |
 | 6a | `pip install --no-cache-dir -r requirements.txt` |
-| 6b | **Avant** le code. Docker met chaque instruction en cache sous forme de couche. Si l'on copie d'abord `requirements.txt` puis qu'on installe, la couche `pip install` reste en cache tant que les dépendances ne changent pas. Modifier `main.py` ne relance donc pas l'installation (build de quelques secondes au lieu de plusieurs minutes) |
+| 6b | Avant le code. Docker met chaque instruction en cache sous forme de couche. Si l'on copie d'abord `requirements.txt` puis qu'on installe, la couche `pip install` reste en cache tant que les dépendances ne changent pas. Modifier `main.py` ne relance donc pas l'installation (build de quelques secondes au lieu de plusieurs minutes) |
 | 6c | `COPY requirements.txt .`, puis `RUN pip install ...`, puis `COPY main.py events.py analytics_consumer.py ./` |
 | 7a | AUTH écoute sur `8081`, d'où `EXPOSE 8081` |
 | 7b | `CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8081"]`. `0.0.0.0` est obligatoire : avec `127.0.0.1`, le service ne serait joignable que depuis l'intérieur du conteneur |
-| 7c | **Non.** `EXPOSE` ne fait que documenter le port, il ne publie rien. Pour accéder au service depuis l'hôte, il faut publier le port avec `-p 8087:8081` (ou `ports:` dans Compose). Entre conteneurs d'un même réseau, le port est joignable sans publication |
+| 7c | Non. `EXPOSE` ne fait que documenter le port, il ne publie rien. Pour accéder au service depuis l'hôte, il faut publier le port avec `-p 8087:8081` (ou `ports:` dans Compose). Entre conteneurs d'un même réseau, le port est joignable sans publication |
 | 8a | Non : Python est interprété, il n'y a pas de phase de compilation. Les dépendances natives arrivent déjà compilées (wheels) |
 | 8b | Gain négligeable. Un multi-stage sert à jeter les outils de build (compilateur, SDK, sources). Ici, `pip` installe des wheels précompilés sans compilateur : l'image finale contiendrait exactement la même chose. On garde donc un seul étage, en optimisant avec `slim`, `--no-cache-dir`, `.dockerignore` et l'ordre des couches. Le conteneur tourne avec un utilisateur non-root |
 | 9a | `docker build -t hibahypen1/auth-service:1.0 auth-service` |
@@ -151,14 +151,14 @@ Les scripts et les sorties de chaque lab sont dans `tests/` (`tests/lab7/`, `tes
 
 - **10a.** `docker tag` / `docker build -t hibahypen1/auth-service:1.0`, puis `docker login` et `docker push hibahypen1/auth-service:1.0`. Le dépôt Docker Hub est public, donc l'équipe peut faire `docker pull hibahypen1/auth-service:1.0` sans le code source.
 - **10b.** (fichier `compose.yaml` commun dans le dépôt collectif `msoa-ecommerce-backend`) Composants : Kafka, RabbitMQ, API Gateway, AUTH, Catalog, Inventory, Orders, Payments et Shipping. Dans `compose.yaml`, chaque service est référencé avec `image:` et non `build:`. Pour AUTH, j'ai ajouté le bloc `auth-service` et le broker Kafka, qui manquait.
-- **11a.** **Non** : dans un conteneur, `localhost` désigne le conteneur lui-même. Compose crée un réseau commun avec un DNS interne, et chaque conteneur joint les autres par leur **nom de service**. La configuration d'AUTH a été adaptée sans toucher au code (variables d'environnement du LAB 5) :
+- **11a.** Non : dans un conteneur, `localhost` désigne le conteneur lui-même. Compose crée un réseau commun avec un DNS interne, et chaque conteneur joint les autres par leur nom de service. La configuration d'AUTH a été adaptée sans toucher au code (variables d'environnement du LAB 5) :
   - `KAFKA_BOOTSTRAP_SERVERS=kafka:9092` ;
   - `REGISTRY_URL=http://api-gateway:8080` ;
   - `SERVICE_ADDRESS=http://auth-service:8081`.
 
   AUTH s'enregistre lui-même dans le Registry. Il réessaie tant que le Gateway n'est pas prêt, puis se ré-enregistre toutes les 30 s, puisque le Registry est en mémoire.
-- **11b.** Seul le **Gateway** doit être joignable de l'extérieur : c'est le point d'entrée unique du frontend. Son port est `${GATEWAY_PORT:-8080}:8080`, configurable car 8080 est déjà pris par Jenkins sur mon poste. AUTH et Kafka **ne sont pas publiés** : AUTH n'est accessible que via `/auth/...`, ce qui réduit la surface d'exposition. Les interfaces d'administration (RabbitMQ 15672) peuvent être publiées pour le développement.
-- **Ordre de démarrage.** `depends_on` ne garantit que le lancement, pas la disponibilité. Kafka a donc un healthcheck. Un conteneur `kafka-init` crée les topics `auth-events` et `ecommerce.events` (3 partitions, 7 jours de rétention) une fois le broker sain. AUTH ne démarre qu'après (`condition: service_completed_successfully`). Sans cela, le premier événement (`UserRegistered`) était perdu, car il était publié avant que le broker soit prêt.
+- **11b.** Seul le Gateway doit être joignable de l'extérieur : c'est le point d'entrée unique du frontend. Son port est `${GATEWAY_PORT:-8080}:8080`, configurable car 8080 est déjà pris par Jenkins sur mon poste. AUTH et Kafka ne sont pas publiés : AUTH n'est accessible que via `/auth/...`, ce qui réduit la surface d'exposition. Les interfaces d'administration (RabbitMQ 15672) peuvent être publiées pour le développement.
+- Ordre de démarrage. `depends_on` ne garantit que le lancement, pas la disponibilité. Kafka a donc un healthcheck. Un conteneur `kafka-init` crée les topics `auth-events` et `ecommerce.events` (3 partitions, 7 jours de rétention) une fois le broker sain. AUTH ne démarre qu'après (`condition: service_completed_successfully`). Sans cela, le premier événement (`UserRegistered`) était perdu, car il était publié avant que le broker soit prêt.
 - **12a.** Doivent survivre à la suppression des conteneurs : la base SQLite d'AUTH (utilisateurs et jetons révoqués) et les journaux Kafka (rétention de 7 jours, nécessaire au replay du LAB 4).
 - **12b.** Volumes nommés `auth_data:/app/data` et `kafka_data:/var/lib/kafka/data`.
 - **13a.** `docker compose config --quiet`
@@ -208,12 +208,12 @@ Justification des ressources (Q2g), à partir de `docker stats` sur l'image du L
 | 40 connexions simultanées | jusqu'à 428 % | jusqu'à 983 MiB |
 | Après la charge | 2,6 % | 30 MiB |
 
-- **Requests.** Au repos, le service consomme presque rien. `128Mi` et `250m` couvrent le fonctionnement normal avec une marge, sans réserver inutilement la capacité du nœud pour 3 réplicas.
-- **Limits.** Chaque login ou inscription calcule un hachage Argon2 qui réserve 64 MiB et occupe un cœur pendant le calcul. Avec `512Mi`, un Pod absorbe environ 6 hachages simultanés. Avec `256Mi`, il aurait été tué (OOMKilled) dès 3 ou 4 connexions simultanées. La limite CPU d'un cœur empêche un Pod de monopoliser le nœud : au-delà, les connexions ralentissent au lieu de faire tomber les autres services. Pour plus de connexions simultanées, on ajoute des réplicas, et la charge se répartit.
+- Requests. Au repos, le service consomme presque rien. `128Mi` et `250m` couvrent le fonctionnement normal avec une marge, sans réserver inutilement la capacité du nœud pour 3 réplicas.
+- Limits. Chaque login ou inscription calcule un hachage Argon2 qui réserve 64 MiB et occupe un cœur pendant le calcul. Avec `512Mi`, un Pod absorbe environ 6 hachages simultanés. Avec `256Mi`, il aurait été tué (OOMKilled) dès 3 ou 4 connexions simultanées. La limite CPU d'un cœur empêche un Pod de monopoliser le nœud : au-delà, les connexions ralentissent au lieu de faire tomber les autres services. Pour plus de connexions simultanées, on ajoute des réplicas, et la charge se répartit.
 
-**Stockage.** AUTH utilise SQLite. Si chaque réplica avait sa propre base, un utilisateur inscrit via un Pod serait inconnu des deux autres, et le login échouerait une fois sur trois. Le PVC `auth-data` est donc monté par les 3 Pods, ce qui est possible sur ce cluster à un seul nœud. Sur un vrai cluster de cinq serveurs, il faudrait remplacer SQLite par une base partagée (PostgreSQL, par exemple), car un volume `ReadWriteOnce` ne peut pas être monté depuis plusieurs nœuds.
+Stockage. AUTH utilise SQLite. Si chaque réplica avait sa propre base, un utilisateur inscrit via un Pod serait inconnu des deux autres, et le login échouerait une fois sur trois. Le PVC `auth-data` est donc monté par les 3 Pods, ce qui est possible sur ce cluster à un seul nœud. Sur un vrai cluster de cinq serveurs, il faudrait remplacer SQLite par une base partagée (PostgreSQL, par exemple), car un volume `ReadWriteOnce` ne peut pas être monté depuis plusieurs nœuds.
 
-**Kafka.** La variable pointe vers le Service `kafka` de l'équipe. Les endpoints REST ne dépendent pas de Kafka : si le broker n'est pas joignable, l'erreur de publication est journalisée et la réponse HTTP reste correcte.
+Kafka. La variable pointe vers le Service `kafka` de l'équipe. Les endpoints REST ne dépendent pas de Kafka : si le broker n'est pas joignable, l'erreur de publication est journalisée et la réponse HTTP reste correcte.
 
 **3. Service (`k8s/service.yaml`)**
 
@@ -284,7 +284,7 @@ Le Service répartit ces requêtes entre les trois Pods. Toutes réussissent, ce
 - b. `kubectl delete pod auth-service-74f7cdff6-9x58c`, soit le réplica de poids 3.
 - c. Le contrôleur du ReplicaSet compare en boucle l'état réel à l'état désiré. Dès que le Pod passe en `Terminating`, il n'en compte plus que 2 sur 3 et en crée un nouveau à partir du template du Deployment. Une seconde après la suppression, `auth-service-74f7cdff6-hlmdv` existe déjà, et il est `Running` en moins de 3 secondes. Le Deployment revient à `3/3` sans aucune intervention : c'est la réconciliation.
 - d. Comparaison : le Pod supprimé était `auth-service-74f7cdff6-9x58c`, IP `10.244.0.10`. Son remplaçant est `auth-service-74f7cdff6-hlmdv`, IP `10.244.0.13`. Le préfixe (Deployment et hash du template) est identique, mais le suffixe et l'IP sont nouveaux. Un Pod est éphémère : son remplaçant est un nouvel objet, pas le même Pod redémarré.
-- e. **Non.** Sur 60 nouvelles requêtes, les 60 renvoient bien HTTP 200, mais :
+- e. Non. Sur 60 nouvelles requêtes, les 60 renvoient bien HTTP 200, mais :
 
 | IP | Requêtes |
 |---|---|
@@ -312,19 +312,19 @@ Pour garder des poids différents par serveur, on regroupe les réplicas par cla
 | Canary | N + k Pods v2, avec k petit (1 Pod pour commencer), puis on retire des v1 au fur et à mesure que les v2 sont ajoutés |
 
 **9. Répartition des requêtes**
-- **Rolling :** les deux versions servent en même temps. La part de v2 augmente à mesure que les Pods sont remplacés (0 %, puis 33 %, 66 % et 100 % avec 3 réplicas). Le Service répartit sans distinction, donc on ne choisit pas qui reçoit v2.
-- **Blue/Green :** tout le trafic va sur v1 (blue) pendant que v2 (green) est déployé et testé à part. La bascule envoie 100 % du trafic vers v2 d'un coup, en changeant le sélecteur du Service ou la cible du load balancer.
-- **Canary :** une petite part contrôlée du trafic va vers v2, par exemple 10 % avec des poids NGINX 9:1. On l'augmente par paliers (25 %, 50 %, puis 100 %) après avoir vérifié les erreurs et les temps de réponse à chaque étape.
+- Rolling : les deux versions servent en même temps. La part de v2 augmente à mesure que les Pods sont remplacés (0 %, puis 33 %, 66 % et 100 % avec 3 réplicas). Le Service répartit sans distinction, donc on ne choisit pas qui reçoit v2.
+- Blue/Green : tout le trafic va sur v1 (blue) pendant que v2 (green) est déployé et testé à part. La bascule envoie 100 % du trafic vers v2 d'un coup, en changeant le sélecteur du Service ou la cible du load balancer.
+- Canary : une petite part contrôlée du trafic va vers v2, par exemple 10 % avec des poids NGINX 9:1. On l'augmente par paliers (25 %, 50 %, puis 100 %) après avoir vérifié les erreurs et les temps de réponse à chaque étape.
 
 **10. Défaut dans la version 2.0**
-- **Rolling :** le défaut touche une part croissante d'utilisateurs jusqu'à sa détection, et si la mise à jour est terminée, tout le monde est touché. Le retour arrière (`kubectl rollout undo`) est lui-même une mise à jour progressive : il prend du temps, et les deux versions cohabitent encore pendant ce retour.
-- **Blue/Green :** au moment de la bascule, 100 % des utilisateurs sont exposés au défaut. En revanche, le retour arrière est immédiat : v1 tourne encore, il suffit de rebasculer le trafic.
-- **Canary :** seule la petite part routée vers v2 est touchée (10 %, par exemple). Le retour arrière est immédiat et sans risque : on remet le poids de v2 à 0 et on supprime les Pods canary. La majorité des utilisateurs ne voit rien.
+- Rolling : le défaut touche une part croissante d'utilisateurs jusqu'à sa détection, et si la mise à jour est terminée, tout le monde est touché. Le retour arrière (`kubectl rollout undo`) est lui-même une mise à jour progressive : il prend du temps, et les deux versions cohabitent encore pendant ce retour.
+- Blue/Green : au moment de la bascule, 100 % des utilisateurs sont exposés au défaut. En revanche, le retour arrière est immédiat : v1 tourne encore, il suffit de rebasculer le trafic.
+- Canary : seule la petite part routée vers v2 est touchée (10 %, par exemple). Le retour arrière est immédiat et sans risque : on remet le poids de v2 à 0 et on supprime les Pods canary. La majorité des utilisateurs ne voit rien.
 
 **11. Recommandation : Canary.**
-- **Contraintes matérielles :** l'entreprise ne peut pas se permettre de doubler les ressources pendant la bascule, ce qui exclut Blue/Green. Le Canary ne coûte que quelques Pods en plus.
-- **Impact d'un défaut :** il reste limité à une petite part des requêtes, et le retour arrière est instantané. Le Rolling, au contraire, expose progressivement tout le monde sans contrôle de la proportion.
-- **Outillage existant :** la pondération NGINX mise en place à la question 5 est exactement l'outil nécessaire pour doser la part de trafic envoyée à la version 2.0. On place les Pods v2 sur les serveurs les plus puissants pour que les mesures ne soient pas faussées par une machine saturée.
+- Contraintes matérielles : l'entreprise ne peut pas se permettre de doubler les ressources pendant la bascule, ce qui exclut Blue/Green. Le Canary ne coûte que quelques Pods en plus.
+- Impact d'un défaut : il reste limité à une petite part des requêtes, et le retour arrière est instantané. Le Rolling, au contraire, expose progressivement tout le monde sans contrôle de la proportion.
+- Outillage existant : la pondération NGINX mise en place à la question 5 est exactement l'outil nécessaire pour doser la part de trafic envoyée à la version 2.0. On place les Pods v2 sur les serveurs les plus puissants pour que les mesures ne soient pas faussées par une machine saturée.
 
 ```mermaid
 flowchart LR
@@ -366,8 +366,8 @@ Les tests d'intégration de ce lab (AUTH, Saga, Dashboard et participants de tes
 Les écritures d'AUTH sont rares (inscription, déconnexion) et les lectures nombreuses (login, vérification d'un token à chaque requête). Un seul leader ordonne toutes les écritures, ce qui garantit l'unicité de l'email : deux inscriptions simultanées avec la même adresse ne peuvent pas réussir toutes les deux. Les followers absorbent les lectures.
 
 Les deux autres stratégies ne conviennent pas :
-- **Multi-leader :** deux leaders pourraient accepter la même adresse en même temps, ce qui crée des conflits à résoudre après coup.
-- **Leaderless (quorums, dernier écrit gagnant) :** elle ne garantit ni contrainte d'unicité ni transaction.
+- Multi-leader : deux leaders pourraient accepter la même adresse en même temps, ce qui crée des conflits à résoudre après coup.
+- Leaderless (quorums, dernier écrit gagnant) : elle ne garantit ni contrainte d'unicité ni transaction.
 
 **2. Réplication synchrone pour les écritures.**
 
@@ -378,19 +378,19 @@ Le coût en performance est faible : les écritures sont peu nombreuses, et le t
 Pour la disponibilité, une réplication synchrone vers un seul réplica bloque les écritures si ce réplica tombe. On utilise donc un quorum (`synchronous_standby_names = 'ANY 1 (r1, r2)'`) : une écriture est confirmée dès qu'un réplica sur deux l'a reçue. Les réplicas peuvent servir les lectures non critiques en asynchrone.
 
 **3. Garanties de cohérence**
-- a. **Cohérence forte requise pour :**
+- a. Cohérence forte requise pour :
   - l'unicité de l'email à l'inscription ;
   - la vérification de la révocation dans `GET /me` et après `POST /logout` (un token révoqué doit être refusé immédiatement, partout) ;
   - le login juste après une inscription, qui doit lire le compte qui vient d'être créé ;
   - le rôle d'un utilisateur, qui conditionne ses droits.
-- b. **Cohérence à terme acceptable pour :** les statistiques du tableau de bord (nombre d'inscrits, de connexions), les événements Kafka destinés à l'analyse, la date de dernière connexion.
+- b. Cohérence à terme acceptable pour : les statistiques du tableau de bord (nombre d'inscrits, de connexions), les événements Kafka destinés à l'analyse, la date de dernière connexion.
 
 **4. CAP : la cohérence est prioritaire.**
 
 Exemple : un utilisateur se déconnecte, et son token est révoqué sur le nœud A. Une partition réseau isole ensuite le nœud B, qui n'a pas reçu la révocation. Si B privilégiait la disponibilité, il accepterait encore ce token, éventuellement volé, pendant toute la partition. Il vaut mieux qu'AUTH réponde 503 pendant quelques secondes plutôt que d'accepter un token révoqué ou d'enregistrer deux fois le même email.
 
 **5. Choix : PostgreSQL**
-- a. **Justification :**
+- a. Justification :
   - le modèle relationnel correspond aux données : utilisateurs, tokens révoqués, contrainte `UNIQUE` sur l'email ;
   - les transactions ACID sont complètes, et les requêtes sont en SQL ;
   - la réplication single-leader correspond à la question 1 ;
@@ -398,10 +398,10 @@ Exemple : un utilisateur se déconnecte, et son token est révoqué sur le nœud
   - le déploiement est simple et les ressources nécessaires faibles, adaptées à un service à faible volume.
 
   Les autres candidats :
-  - **CockroachDB** est aussi CP et fortement cohérent, mais ses ressources et sa complexité ne se justifient pas pour quelques milliers d'utilisateurs.
-  - **Cassandra**, orientée AP et leaderless, ne garantit pas l'unicité.
-  - **MongoDB** n'apporte rien à un modèle tabulaire.
-- b. **Limites et compromis :**
+  - CockroachDB est aussi CP et fortement cohérent, mais ses ressources et sa complexité ne se justifient pas pour quelques milliers d'utilisateurs.
+  - Cassandra, orientée AP et leaderless, ne garantit pas l'unicité.
+  - MongoDB n'apporte rien à un modèle tabulaire.
+- b. Limites et compromis :
   - pas de sharding natif : les écritures passent par un seul leader, et seule la lecture se répartit ;
   - la bascule automatique en cas de panne du leader demande un outil supplémentaire (Patroni, offre managée) ;
   - la réplication synchrone ajoute de la latence aux écritures, et le quorum doit rester joignable ;
@@ -448,15 +448,15 @@ Résultat : 2 utilisateurs et 1 token révoqué migrés, identiques à la source
 ### Problème 2 — Transactions distribuées
 
 **9. Passage d'une commande**
-- a. **Microservices concernés :** Auth (identité du client), Catalog (prix), Orders, Inventory (stock), Payments et Shipping.
-- b. **Transactions locales :**
+- a. Microservices concernés : Auth (identité du client), Catalog (prix), Orders, Inventory (stock), Payments et Shipping.
+- b. Transactions locales :
   - Orders insère la commande en `PENDING_PAYMENT`, et Inventory décrémente le stock réservé (appel gRPC depuis Orders) ;
   - Payments insère le paiement `SUCCESS`, et Orders passe la commande en `PAID` ;
   - Shipping insère l'expédition `PREPARING`.
 
   Auth et Catalog sont seulement lus.
-- c. **Ce qui se passe en cas d'échec après des commits :** chaque base est indépendante, donc rien n'annule automatiquement ce qui a déjà été validé. Si Shipping échoue après le paiement, le client est débité, le stock reste bloqué et la commande est `PAID`, mais elle ne sera jamais expédiée. La plateforme reste dans cet état incohérent tant que personne n'intervient.
-- d. **Transactions de compensation :**
+- c. Ce qui se passe en cas d'échec après des commits : chaque base est indépendante, donc rien n'annule automatiquement ce qui a déjà été validé. Si Shipping échoue après le paiement, le client est débité, le stock reste bloqué et la commande est `PAID`, mais elle ne sera jamais expédiée. La plateforme reste dans cet état incohérent tant que personne n'intervient.
+- d. Transactions de compensation :
 
 | Transaction locale | Compensation |
 |---|---|
@@ -465,9 +465,9 @@ Résultat : 2 utilisateurs et 1 token révoqué migrés, identiques à la source
 | Orders + Inventory : commande et réservation | `POST /api/orders/{orderId}/cancel` → `CANCELLED`, puis Orders libère le stock dans Inventory |
 
 **10. Choix : orchestration.**
-- **Un processus strictement ordonné :** quatre participants, et les compensations doivent s'exécuter dans l'ordre inverse. Un orchestrateur porte cette logique à un seul endroit.
-- **Un état consultable :** le journal `saga_db` donne l'état de chaque saga, ce qui facilite le suivi, la gestion des délais d'attente, les nouvelles tentatives et le débogage.
-- **L'indépendance des services :** l'orchestrateur appelle les commandes REST que les services de l'équipe exposent déjà (`cancel`, `refund`, changement de statut), sans modifier leur code.
+- Un processus strictement ordonné : quatre participants, et les compensations doivent s'exécuter dans l'ordre inverse. Un orchestrateur porte cette logique à un seul endroit.
+- Un état consultable : le journal `saga_db` donne l'état de chaque saga, ce qui facilite le suivi, la gestion des délais d'attente, les nouvelles tentatives et le débogage.
+- L'indépendance des services : l'orchestrateur appelle les commandes REST que les services de l'équipe exposent déjà (`cancel`, `refund`, changement de statut), sans modifier leur code.
 
 En chorégraphie, chaque service devrait écouter les événements des autres et savoir quoi compenser. La logique serait dispersée, l'état global d'une commande ne serait visible nulle part, et des dépendances en boucle apparaîtraient entre services.
 
@@ -495,7 +495,7 @@ Résultats (`tests/lab8/03_saga.log`) :
 ### Problème 3 — CQRS et agrégation par événements
 
 **12.**
-- a. **Pourquoi ne pas interroger directement les bases des autres microservices :**
+- a. Pourquoi ne pas interroger directement les bases des autres microservices :
   - le tableau de bord dépendrait du schéma interne de chaque service : un renommage de colonne le casserait ;
   - il faudrait partager des identifiants de base entre équipes ;
   - les technologies diffèrent (PostgreSQL, MySQL, SQLite), et aucune jointure n'est possible entre elles ;
@@ -503,8 +503,8 @@ Résultats (`tests/lab8/03_saga.log`) :
   - la panne d'un service rendrait le tableau de bord indisponible.
 
   Tout cela casse l'indépendance des microservices.
-- b. **Ce qu'apporte CQRS :** on sépare le côté écriture du côté lecture. Les écritures restent dans la base de chaque service. Les lectures du tableau de bord passent par une base dédiée (le Read Model), organisée exactement pour l'affichage, et alimentée par les événements que publient les services. Le tableau de bord n'interroge que sa propre base. Le prix à payer : il est cohérent à terme, avec quelques secondes de décalage.
-- c. **Informations affichées :**
+- b. Ce qu'apporte CQRS : on sépare le côté écriture du côté lecture. Les écritures restent dans la base de chaque service. Les lectures du tableau de bord passent par une base dédiée (le Read Model), organisée exactement pour l'affichage, et alimentée par les événements que publient les services. Le tableau de bord n'interroge que sa propre base. Le prix à payer : il est cohérent à terme, avec quelques secondes de décalage.
+- c. Informations affichées :
   - utilisateurs inscrits, nombre de connexions, sessions ouvertes (Auth) ;
   - commandes passées, abouties, compensées et échouées, chiffre d'affaires des commandes abouties (Saga) ;
   - expéditions par statut (Shipping) ;
@@ -512,7 +512,7 @@ Résultats (`tests/lab8/03_saga.log`) :
   - date du dernier événement traité.
 
 **13. Événements publiés par AUTH**
-- a. **Opérations qui modifient ces informations :**
+- a. Opérations qui modifient ces informations :
   - `INSERT` dans `users` (inscription) : événement `UserRegistered` ;
   - `INSERT` dans `revoked_tokens` (déconnexion, première révocation seulement) : événement `UserLoggedOut` ;
   - le login n'écrit pas en base mais ouvre une session : événement `UserLoggedIn`.
@@ -523,15 +523,15 @@ Résultats (`tests/lab8/03_saga.log`) :
   Limite connue : si Kafka est indisponible au moment du commit, l'événement est perdu. Le pattern Transactional Outbox y répondrait, en enregistrant l'événement dans la même transaction et en le publiant ensuite.
 
 **14. Service `dashboard-service`** (dépôt [dashboard-service](https://github.com/hibahypen/dashboard-service))
-- a. **Read Model :** base PostgreSQL `dashboard_db`, avec les tables :
+- a. Read Model : base PostgreSQL `dashboard_db`, avec les tables :
   - `users_view`, `orders_view`, `shipments_view`, `products_view` ;
   - `processed_events`, pour ne jamais compter deux fois un événement.
-- b. **Consommateur Kafka :**
+- b. Consommateur Kafka :
   - il écoute `auth-events`, `order-saga-events`, `shipping-events` et `ecommerce.events`, dans les formats publiés par AUTH, la Saga, Shipping et Catalog ;
   - chaque événement met à jour le Read Model dans une transaction ;
   - l'offset n'est validé qu'après cette mise à jour (livraison « au moins une fois ») ;
   - un événement déjà traité est ignoré grâce à son identifiant.
-- c. **Endpoint `GET /api/dashboard`**, résultat obtenu (`tests/lab8/04_cqrs_dashboard.log`) :
+- c. Endpoint `GET /api/dashboard`, résultat obtenu (`tests/lab8/04_cqrs_dashboard.log`) :
 
 ```json
 {
@@ -566,7 +566,7 @@ Les clés et certificats sont générés en local et ne sont jamais versionnés 
 ### Problème 1 — Adaptation aux variations de charge
 
 **1.a. Choix : HPA seul.**
-- La vente flash augmente le **nombre de requêtes**, pas le coût de chacune. Il faut donc plus de Pods, pas des Pods plus gros.
+- La vente flash augmente le nombre de requêtes, pas le coût de chacune. Il faut donc plus de Pods, pas des Pods plus gros.
 - AUTH est sans état : les utilisateurs sont dans PostgreSQL (LAB 8), et les sessions sont dans le JWT. N'importe quel replica peut répondre à n'importe quelle requête, donc on peut en ajouter ou en retirer à chaud.
 - Le VPA ne convient pas ici :
   - pour changer les ressources d'un Pod, il le recrée, ce qui coupe des connexions au pire moment (20 h) ;
@@ -575,12 +575,12 @@ Les clés et certificats sont générés en local et ne sont jamais versionnés 
 - Le VPA reste utile en mode recommandation (`updateMode: "Off"`), pour vérifier hors production si la requête de 200m est bien dimensionnée.
 
 **1.b. Utilisation CPU moyenne** (utilisation = consommation / requête)
-- Heures normales : 40m / 200m = **20 %**
-- Vente flash : 180m / 200m = **90 %**
+- Heures normales : 40m / 200m = 20 %
+- Vente flash : 180m / 200m = 90 %
 
 **1.c. Nombre de replicas souhaité**, avec la formule de l'HPA : `desired = ceil(current × utilisation / cible)`
-- Heures normales : ceil(3 × 20 / 70) = ceil(0,857) = **1 replica**. Toute la charge (3 × 40m = 120m) passe alors sur ce Pod, soit 60 % : il n'y a pas de nouvelle remontée.
-- Vente flash : ceil(3 × 90 / 70) = ceil(3,857) = **4 replicas**. La charge totale (540m) se répartit à 135m par Pod, soit 67,5 % : la situation est stable, sous la cible de 70 %.
+- Heures normales : ceil(3 × 20 / 70) = ceil(0,857) = 1 replica. Toute la charge (3 × 40m = 120m) passe alors sur ce Pod, soit 60 % : il n'y a pas de nouvelle remontée.
+- Vente flash : ceil(3 × 90 / 70) = ceil(3,857) = 4 replicas. La charge totale (540m) se répartit à 135m par Pod, soit 67,5 % : la situation est stable, sous la cible de 70 %.
 
 Les deux valeurs restent dans les bornes 1–6.
 
@@ -593,7 +593,7 @@ Les deux valeurs restent dans les bornes 1–6.
   - Montée immédiate : jusqu'à 4 Pods ajoutés toutes les 15 s.
   - Descente seulement après 120 s de charge stable : on ne retire pas de Pods sur un creux passager pendant la vente.
   - En production, on garderait la fenêtre par défaut de 300 s.
-- **metrics-server** : il fournit à l'HPA la consommation CPU des Pods.
+- metrics-server : il fournit à l'HPA la consommation CPU des Pods.
 - `k8s/load-generator.yaml` : la simulation de charge. Chaque requête est un login, dont la vérification Argon2 consomme du CPU, envoyé à débit constant (`RATE`).
   - Le script commence par une calibration : il mesure le coût CPU d'un login.
   - Il en déduit le débit qui reproduit 40m, puis 180m par Pod avec 3 replicas.
@@ -614,14 +614,14 @@ Calibration (`12_calibration.log`) : un login coûte 0,30 s de CPU. Il faut donc
 | | Théorie (Q1) | Observé |
 |---|---|---|
 | Heures normales, consommation avec 3 replicas | 40m par Pod, soit 20 % | 45m par Pod, soit 22 % |
-| Heures normales, replicas | **1** | 3 → 2 → **1**, environ 2 min après la création de l'HPA (fenêtre de descente) ; le Pod restant tourne entre 50 et 65 % (théorie : 60 %) |
+| Heures normales, replicas | 1 | 3 → 2 → 1, environ 2 min après la création de l'HPA (fenêtre de descente) ; le Pod restant tourne entre 50 et 65 % (théorie : 60 %) |
 | Vente flash, consommation avec 3 replicas | 180m par Pod, soit 90 % | 172m par Pod, soit 86 %, mesuré avant l'HPA ; 95 % lu par l'HPA à sa création |
-| Vente flash, replicas | **4** | 3 → **5**, puis stable à 5 Pods entre 47 et 66 % |
+| Vente flash, replicas | 4 | 3 → 5, puis stable à 5 Pods entre 47 et 66 % |
 
-**Heures normales : conforme à la théorie.**
+Heures normales : conforme à la théorie.
 - Un pic à 77 % sur le Pod unique n'a pas déclenché de montée : l'HPA tolère un écart de 10 % autour de la cible (77 / 70 = 1,1).
 
-**Vente flash : un replica de plus que prévu.**
+Vente flash : un replica de plus que prévu.
 - Le rapport théorique est 3 × 90 / 70 = 3,86, juste sous 4. Au-delà de 93,3 % d'utilisation, le calcul donne 5.
 - Chaque login est une rafale de CPU d'environ 0,3 s, donc la mesure fluctue d'environ ±10 % d'une fenêtre à l'autre. La première lecture de l'HPA (95 %) a donné ceil(3 × 95 / 70) = 5.
 - Avec 5 Pods à environ 53 % en moyenne, 4 suffiraient. Mais l'HPA retient la recommandation la plus haute des 120 dernières secondes, et des lectures entre 59 et 66 % redonnent 5 : il garde donc 5 Pods.
@@ -663,24 +663,24 @@ Claims du token :
 
 L'en-tête contient `alg: RS256` et `kid`. Ni email, ni nom, ni mot de passe : le token est lisible par quiconque le possède.
 
-Validité : **15 minutes**.
+Validité : 15 minutes.
 - Les services vérifient le token localement, sans demander à AUTH s'il a été révoqué. Une durée courte limite donc la fenêtre pendant laquelle un token déconnecté ou volé reste utilisable.
 - 15 minutes couvrent une session d'achat normale.
 
 Vérifications faites par chaque service :
-1. **Algorithme imposé à RS256.** On refuse `none` et `HS256`, sinon on s'expose à une attaque par confusion d'algorithme.
-2. **Signature** vérifiée avec la clé publique correspondant au `kid`.
+1. Algorithme imposé à RS256. On refuse `none` et `HS256`, sinon on s'expose à une attaque par confusion d'algorithme.
+2. Signature vérifiée avec la clé publique correspondant au `kid`.
 3. `exp` non dépassé, avec 30 s de tolérance d'horloge.
 4. `iss` et `aud` attendus, et présence de tous les claims obligatoires.
-5. **Autorisation** : vérification du rôle ou du scope, puis de la propriété de la ressource.
+5. Autorisation : vérification du rôle ou du scope, puis de la propriété de la ressource.
 
 AUTH ajoute deux contrôles : le `jti` ne doit pas être révoqué, et l'utilisateur doit toujours exister.
 
-La signature est **asymétrique** : seul AUTH détient la clé privée, et les autres services n'ont que la clé publique. Un service compromis ne peut donc pas fabriquer de tokens, ce qui serait possible avec un secret HS256 partagé.
+La signature est asymétrique : seul AUTH détient la clé privée, et les autres services n'ont que la clé publique. Un service compromis ne peut donc pas fabriquer de tokens, ce qui serait possible avec un secret HS256 partagé.
 
 **4.c. Où valider, où autoriser**
-- **Le Gateway** valide le token : il rejette tôt (401) toute requête non authentifiée vers une route protégée, sans charger les services.
-- **Chaque microservice** valide à nouveau le token et prend lui-même la décision d'autorisation : rôle, scope, propriété (« sa » commande, « son » produit). Seul le service connaît ses données.
+- Le Gateway valide le token : il rejette tôt (401) toute requête non authentifiée vers une route protégée, sans charger les services.
+- Chaque microservice valide à nouveau le token et prend lui-même la décision d'autorisation : rôle, scope, propriété (« sa » commande, « son » produit). Seul le service connaît ses données.
 
 Une requête peut contourner le Gateway : un appel depuis le réseau interne, un Pod compromis, un `port-forward`. Les tests sont donc faits aussi en accès direct (port 8096). Le Gateway n'est pas une frontière de confiance suffisante.
 
@@ -698,53 +698,53 @@ validite: 900 secondes
 ```
 
 **6. Transmission et validation**
-- **Frontend :** `src/services/apiClient.js` envoie déjà `Authorization: Bearer <token>` sur chaque requête, avec la session enregistrée au login. Le format de réponse d'AUTH n'ayant pas changé, aucune modification n'est nécessaire. Un 401 (token expiré) remonte avec son statut, ce qui permet de renvoyer l'utilisateur vers la connexion.
-- **Gateway :**
+- Frontend : `src/services/apiClient.js` envoie déjà `Authorization: Bearer <token>` sur chaque requête, avec la session enregistrée au login. Le format de réponse d'AUTH n'ayant pas changé, aucune modification n'est nécessaire. Un 401 (token expiré) remonte avec son statut, ce qui permet de renvoyer l'utilisateur vers la connexion.
+- Gateway :
   - il vérifie le JWT sur toutes les routes sauf les routes publiques (login, register, logout, token OAuth, lecture du catalogue) ;
   - il transmet l'en-tête `Authorization` intact ;
   - les adresses des services viennent de `GATEWAY_ROUTES`.
-- **Microservices :** `security/jwt_guard.py` (branche `lab9-resilience-security`, configuration partagée de l'équipe) est le module commun à intégrer dans chaque service.
+- Microservices : `security/jwt_guard.py` (branche `lab9-resilience-security`, configuration partagée de l'équipe) est le module commun à intégrer dans chaque service.
   - Il télécharge une fois la clé publique d'AUTH et la garde en cache. Un `kid` inconnu déclenche un nouveau téléchargement, ce qui gère la rotation de clé.
   - Il fournit `current_claims`, `require_role(...)` et `require_scope(...)`.
   - Il n'appelle jamais AUTH pour valider une requête.
-- **Démonstration :** dans le test, il est intégré à des participants qui reproduisent les endpoints sensibles d'Orders, Catalog, Payments et Inventory (branche `lab9-resilience-security`).
+- Démonstration : dans le test, il est intégré à des participants qui reproduisent les endpoints sensibles d'Orders, Catalog, Payments et Inventory (branche `lab9-resilience-security`).
 
 **7. Résultats** (`tests/lab9/21_jwt.log`, 62/62)
 
-Chaque cas est testé via le Gateway **et** en accès direct au service.
+Chaque cas est testé via le Gateway et en accès direct au service.
 
 | Scénario | Commandes, prix, paiements, liste des utilisateurs | Explication |
 |---|---|---|
-| a. Sans JWT | **401** partout | aucune identité : le Gateway et le service refusent tous les deux |
-| b. Signature modifiée (rôle changé en `ADMIN`) | **401** | la signature ne correspond plus au contenu |
-| b. Signé par une autre clé | **401** | le token n'a pas été émis par AUTH |
-| b. Expiré | **401** `Token expired` | `exp` dépassé |
-| b. `alg=none` | **401** | algorithme refusé |
-| c. JWT valide, rôle `CUSTOMER` | commandes **200** (les siennes), prix **403**, paiements **403**, utilisateurs **403** | identité prouvée mais droits insuffisants : 403 et non 401 |
-| d. JWT valide, rôle `ADMIN` | **200** partout | rôle requis présent |
+| a. Sans JWT | 401 partout | aucune identité : le Gateway et le service refusent tous les deux |
+| b. Signature modifiée (rôle changé en `ADMIN`) | 401 | la signature ne correspond plus au contenu |
+| b. Signé par une autre clé | 401 | le token n'a pas été émis par AUTH |
+| b. Expiré | 401 `Token expired` | `exp` dépassé |
+| b. `alg=none` | 401 | algorithme refusé |
+| c. JWT valide, rôle `CUSTOMER` | commandes 200 (les siennes), prix 403, paiements 403, utilisateurs 403 | identité prouvée mais droits insuffisants : 403 et non 401 |
+| d. JWT valide, rôle `ADMIN` | 200 partout | rôle requis présent |
 
 Vérifications complémentaires :
-- un client lit sa propre commande (**200**), mais pas celle d'un autre client (**403**) ;
-- après un logout, `GET /api/auth/me` refuse le token révoqué (**401**). Le même token reste accepté par les autres services jusqu'à son expiration, car ils valident localement.
+- un client lit sa propre commande (200), mais pas celle d'un autre client (403) ;
+- après un logout, `GET /api/auth/me` refuse le token révoqué (401). Le même token reste accepté par les autres services jusqu'à son expiration, car ils valident localement.
 
 Ce dernier point est le compromis accepté de la validation locale, borné par la durée de 15 minutes.
 
 ### Problème 3 — Sécurisation des communications internes
 
 **8.a. Communications à protéger, autour d'AUTH**
-- **Gateway → AUTH :** les mots de passe (login, register) et les tokens y circulent. C'est la communication la plus sensible.
-- **Services → AUTH (JWKS) :** la clé publique n'est pas secrète, mais son intégrité est critique. Un attaquant placé au milieu qui la remplacerait par la sienne pourrait faire accepter ses propres tokens.
-- **Saga → AUTH :** vérification de l'utilisateur (LAB 8).
-- **AUTH → PostgreSQL et AUTH → Kafka :** les hachages de mots de passe et les événements y transitent. PostgreSQL et Kafka ont leur propre configuration TLS.
+- Gateway → AUTH : les mots de passe (login, register) et les tokens y circulent. C'est la communication la plus sensible.
+- Services → AUTH (JWKS) : la clé publique n'est pas secrète, mais son intégrité est critique. Un attaquant placé au milieu qui la remplacerait par la sienne pourrait faire accepter ses propres tokens.
+- Saga → AUTH : vérification de l'utilisateur (LAB 8).
+- AUTH → PostgreSQL et AUTH → Kafka : les hachages de mots de passe et les événements y transitent. PostgreSQL et Kafka ont leur propre configuration TLS.
 
 **8.b. Certificats et confiance**
-- **Une autorité de certification interne (CA) :** c'est la racine de confiance. Sa clé privée sert seulement à signer et n'est distribuée à aucun service.
-- **Un certificat serveur pour AUTH :** usage `serverAuth`, SAN `DNS:auth-service`. Le client vérifie qu'il parle bien au service attendu.
-- **Un certificat client par service, avec sa propre identité :** `api-gateway`, `orders-service`, usage `clientAuth`. Un service ne partage jamais son certificat.
-- **La confiance :** chaque service reçoit le seul certificat de la CA comme magasin de confiance. Il accepte uniquement un pair dont le certificat a été signé par cette CA. Les deux côtés se vérifient mutuellement.
-- **Une durée de vie courte :** 90 jours pour les certificats des services. En production, cert-manager ou un service mesh (Istio, Linkerd) les émet et les renouvelle automatiquement.
+- Une autorité de certification interne (CA) : c'est la racine de confiance. Sa clé privée sert seulement à signer et n'est distribuée à aucun service.
+- Un certificat serveur pour AUTH : usage `serverAuth`, SAN `DNS:auth-service`. Le client vérifie qu'il parle bien au service attendu.
+- Un certificat client par service, avec sa propre identité : `api-gateway`, `orders-service`, usage `clientAuth`. Un service ne partage jamais son certificat.
+- La confiance : chaque service reçoit le seul certificat de la CA comme magasin de confiance. Il accepte uniquement un pair dont le certificat a été signé par cette CA. Les deux côtés se vérifient mutuellement.
+- Une durée de vie courte : 90 jours pour les certificats des services. En production, cert-manager ou un service mesh (Istio, Linkerd) les émet et les renouvelle automatiquement.
 
-Pour le cas de l'audit (Shipping qui se fait passer pour Orders auprès de Payments), le mTLS fournit **l'identité prouvée** de l'appelant. Shipping ne peut pas présenter le certificat d'Orders sans sa clé privée. Payments doit ensuite **autoriser** par identité : seul `orders-service` peut demander un remboursement. Avec un mesh, c'est une `AuthorizationPolicy` basée sur cette identité.
+Pour le cas de l'audit (Shipping qui se fait passer pour Orders auprès de Payments), le mTLS fournit l'identité prouvée de l'appelant. Shipping ne peut pas présenter le certificat d'Orders sans sa clé privée. Payments doit ensuite autoriser par identité : seul `orders-service` peut demander un remboursement. Avec un mesh, c'est une `AuthorizationPolicy` basée sur cette identité.
 
 **9. Implémentation : mTLS entre le Gateway et AUTH**
 - `serve.py` démarre AUTH en HTTPS sur le port 8443 avec `ssl_cert_reqs=CERT_REQUIRED`. Un client sans certificat signé par la CA interne est refusé pendant la poignée de main TLS, avant d'atteindre l'application.
@@ -758,9 +758,9 @@ Les tests sont faits depuis le réseau des conteneurs (curl) et depuis la machin
 
 | Tentative | Résultat | Explication |
 |---|---|---|
-| a. Certificat client valide (`api-gateway`) | **connexion établie**, TLS 1.3, HTTP 200 | les deux certificats sont vérifiés et le trafic est chiffré |
-| b. Aucun certificat client | **refusée** (curl : erreur 56, connexion fermée) | AUTH exige un certificat et ferme la connexion pendant la poignée de main ; aucune requête HTTP n'est traitée |
-| c. Certificat d'une CA non approuvée (`CN=orders-service`, signé par « Rogue CA ») | **refusée** (curl : erreur 56) | le nom `orders-service` ne prouve rien : seule compte la signature par la CA interne |
+| a. Certificat client valide (`api-gateway`) | connexion établie, TLS 1.3, HTTP 200 | les deux certificats sont vérifiés et le trafic est chiffré |
+| b. Aucun certificat client | refusée (curl : erreur 56, connexion fermée) | AUTH exige un certificat et ferme la connexion pendant la poignée de main ; aucune requête HTTP n'est traitée |
+| c. Certificat d'une CA non approuvée (`CN=orders-service`, signé par « Rogue CA ») | refusée (curl : erreur 56) | le nom `orders-service` ne prouve rien : seule compte la signature par la CA interne |
 
 Contrôles complémentaires :
 - un client qui ne fait pas confiance à la CA interne refuse le certificat d'AUTH : l'authentification se fait bien dans les deux sens ;
@@ -778,10 +778,10 @@ Comme le Gateway est le seul client accepté pour ces appels, la session de test
 | a. Propriétaire de la ressource | l'entreprise (données de paiement de la plateforme) | l'entreprise (stock) | le fournisseur pour ses fiches produit, dans le catalogue de l'entreprise |
 | a. Ressources protégées | paiements et transactions (Payments) | quantités en stock (Inventory) | produits du fournisseur (Catalog) |
 | b. Scopes | `payments:read` | `inventory:read`, `inventory:write` | `catalog:products:write` |
-| b. Restrictions | lecture seule : ni remboursement, ni commandes, ni comptes clients | stock seulement : ni prix, ni commandes, ni paiements | création de produits, et modification de **ses seuls** produits (`supplierId` = `sub` du token) ; pas de modification de prix réservée à l'`ADMIN` |
+| b. Restrictions | lecture seule : ni remboursement, ni commandes, ni comptes clients | stock seulement : ni prix, ni commandes, ni paiements | création de produits, et modification de ses seuls produits (`supplierId` = `sub` du token) ; pas de modification de prix réservée à l'`ADMIN` |
 | Flux | Client Credentials | Client Credentials | Client Credentials |
 
-Les trois accès sont des intégrations de machine à machine, continues et sans utilisateur présent : le flux adapté est **Client Credentials** (RFC 6749, section 4.4).
+Les trois accès sont des intégrations de machine à machine, continues et sans utilisateur présent : le flux adapté est Client Credentials (RFC 6749, section 4.4).
 
 Si un fournisseur passait par un portail web avec un employé connecté, on utiliserait Authorization Code avec PKCE, pour que l'employé consente lui-même à l'accès.
 
@@ -793,12 +793,12 @@ Restrictions communes :
 
 **12. Implémentation**
 
-AUTH joue le rôle de **serveur d'autorisation** pour les trois scénarios.
+AUTH joue le rôle de serveur d'autorisation pour les trois scénarios.
 - `POST /api/auth/oauth/clients` (`ADMIN`) enregistre un partenaire et ses scopes autorisés. Le secret est affiché une seule fois, et seul son hachage est stocké.
 - `POST /api/auth/oauth/token` reçoit un formulaire `grant_type=client_credentials` (et `scope`, optionnel).
   - Le client s'authentifie en HTTP Basic ou dans le formulaire.
   - Il ne peut demander que des scopes qui lui ont été accordés, ou un sous-ensemble.
-  - AUTH renvoie un JWT signé avec la même clé, qui porte `scope` et `client_id` mais **aucun rôle utilisateur**.
+  - AUTH renvoie un JWT signé avec la même clé, qui porte `scope` et `client_id` mais aucun rôle utilisateur.
   - Les erreurs suivent la RFC : `invalid_client` (401), `invalid_scope` et `unsupported_grant_type` (400).
 - Les services ressources vérifient ces tokens avec `require_scope(...)` du même module `jwt_guard`.
 
@@ -806,12 +806,12 @@ Résultats (`tests/lab9/23_oauth.log`, 31/31) :
 
 | Client | Autorisé | Refusé |
 |---|---|---|
-| Comptable (`payments:read`) | `GET /api/payments` **200** | remboursement **403**, stock **403**, commandes **403**, `GET /api/auth/me` **401** (ce n'est pas un utilisateur) |
-| Inventaire (`inventory:read inventory:write`) | `GET /api/stock` **200**, `PUT /api/stock/1` **200** | `PUT` avec un token réduit à `inventory:read` **403**, paiements **403**, prix **403** |
-| Fournisseur (`catalog:products:write`) | création **201**, modification de son produit **200** | modification par un autre fournisseur **403**, produit de la plateforme **403**, paiements **403** |
-| Demande de token | secret correct **200** | mauvais secret **401** `invalid_client`, scope non accordé **400** `invalid_scope`, `grant_type=password` **400** |
+| Comptable (`payments:read`) | `GET /api/payments` 200 | remboursement 403, stock 403, commandes 403, `GET /api/auth/me` 401 (ce n'est pas un utilisateur) |
+| Inventaire (`inventory:read inventory:write`) | `GET /api/stock` 200, `PUT /api/stock/1` 200 | `PUT` avec un token réduit à `inventory:read` 403, paiements 403, prix 403 |
+| Fournisseur (`catalog:products:write`) | création 201, modification de son produit 200 | modification par un autre fournisseur 403, produit de la plateforme 403, paiements 403 |
+| Demande de token | secret correct 200 | mauvais secret 401 `invalid_client`, scope non accordé 400 `invalid_scope`, `grant_type=password` 400 |
 
-Les mêmes refus s'appliquent en accès direct, sans le Gateway. Un `CUSTOMER` ne peut pas enregistrer de client OAuth (**403**).
+Les mêmes refus s'appliquent en accès direct, sans le Gateway. Un `CUSTOMER` ne peut pas enregistrer de client OAuth (403).
 
 ### Intégration dans l'équipe
 
