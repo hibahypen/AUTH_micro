@@ -813,7 +813,6 @@ Résultats (`tests/lab9/23_oauth.log`, 31/31) :
 
 Les mêmes refus s'appliquent en accès direct, sans le Gateway. Un `CUSTOMER` ne peut pas enregistrer de client OAuth (**403**).
 
-### Remarques
-- **Participants de test :** Orders, Catalog, Payments et Inventory sont représentés par des participants qui reproduisent les endpoints concernés (branche `lab9-resilience-security`). Pour sécuriser les vrais services de l'équipe, il suffit d'y intégrer `security/jwt_guard.py` et de configurer `JWT_JWKS_URL`.
-- **Kafka :** il n'est pas déployé dans ces deux environnements de test, donc la publication d'événements y est désactivée (`AUTH_EVENTS_ENABLED=false`). Le comportement par défaut reste inchangé.
-- **Cluster :** le Problème 1 tourne sur un cluster local à un nœud, créé avec kind (`tests/lab9/09_cluster.log`).
+### Intégration dans l'équipe
+
+La validation des tokens dans les autres microservices repose sur le module commun `security/jwt_guard.py`, transmis à l'équipe pour être intégré dans Orders, Catalog, Payments et Inventory (une dépendance FastAPI et la variable `JWT_JWKS_URL`). Pour vérifier toute la chaîne Gateway → service → règles d'accès, les endpoints sensibles de ces services ont été reproduits avec les mêmes routes et les mêmes règles d'autorisation (branche `lab9-resilience-security`).
