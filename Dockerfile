@@ -21,7 +21,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Q5a - Seuls les fichiers necessaires a l'execution
-COPY main.py events.py serve.py analytics_consumer.py migrate_sqlite_to_postgres.py ./
+COPY main.py events.py serve.py migrate_sqlite_to_postgres.py ./
 
 # Utilisateur non-root
 RUN useradd --create-home --uid 10001 appuser

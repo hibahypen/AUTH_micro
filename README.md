@@ -2,78 +2,110 @@
 
 ## Description
 
-Microservice REST d'authentification développé avec Python et FastAPI dans le cadre du TP d'Architecture Orientée Microservices (MSOA).
+Microservice d'authentification de la plateforme e-commerce MSOA, développé avec Python et FastAPI dans le cadre du module Architectures Orientées Microservices (Pr. Zouheir BANOU, Master Big Data & Data Science).
 
-Il permet l'inscription, la connexion, la récupération du profil et la déconnexion des utilisateurs.
+Il gère l'inscription, la connexion, le profil, la déconnexion et les rôles des utilisateurs. Il émet les JWT signés que les autres microservices vérifient eux-mêmes, et joue le rôle de serveur d'autorisation OAuth 2.0 pour les partenaires externes. Il publie ses événements sur Kafka.
+
+Ce dépôt contient uniquement le microservice AUTH, dans sa version finale. Le travail de chaque lab est aussi conservé dans sa propre branche (`lab4-event-streaming` à `lab9-resilience-security`).
+
+## Dépôts liés
+
+| Composant | GitHub | Docker Hub |
+|---|---|---|
+| Authentication (AUTH) | [hibahypen/AUTH_micro](https://github.com/hibahypen/AUTH_micro) | [hibahypen1/auth-service](https://hub.docker.com/r/hibahypen1/auth-service) |
+| Saga de commande (LAB 8) | [hibahypen/order-saga-orchestrator](https://github.com/hibahypen/order-saga-orchestrator) | [hibahypen1/order-saga-orchestrator](https://hub.docker.com/r/hibahypen1/order-saga-orchestrator) |
+| Tableau de bord CQRS (LAB 8) | [hibahypen/dashboard-service](https://github.com/hibahypen/dashboard-service) | [hibahypen1/dashboard-service](https://hub.docker.com/r/hibahypen1/dashboard-service) |
+| Gateway, configurations et déploiement de l'équipe | [ayamoujoud/msoa-ecommerce-backend](https://github.com/ayamoujoud/msoa-ecommerce-backend) | — |
 
 ## Technologies
 
-- Python / FastAPI
-- SQLite
-- JWT (JSON Web Token)
-- Argon2 (hachage des mots de passe)
-- Uvicorn
+- Python 3.13 / FastAPI / Uvicorn
+- PostgreSQL 16 (psycopg)
+- JWT RS256 (PyJWT, cryptography), OAuth 2.0 Client Credentials
+- Argon2 (hachage des mots de passe et des secrets clients)
+- Kafka (confluent-kafka)
+- Docker, Kubernetes (HPA), mTLS
+
+## Organisation du dépôt
+
+| Élément | Rôle |
+|---|---|
+| `main.py` | API REST, accès PostgreSQL, JWT, rôles, OAuth 2.0 |
+| `events.py` | Producteur Kafka (`auth-events`) |
+| `serve.py` | Lancement en HTTP (8081) ou en HTTPS avec mTLS (8443) |
+| `migrate_sqlite_to_postgres.py` | Migration de l'ancienne base SQLite |
+| `Dockerfile`, `compose.yaml` | Image et exécution locale (AUTH, PostgreSQL, Kafka) |
+| `k8s/` | Déploiement Kubernetes : AUTH, PostgreSQL, HPA, NGINX, générateur de charge |
+| `API_CONTRACT_AUTH.md` | Contrat de l'API |
+| `tests/` | Scripts et résultats des labs |
 
 ## Installation
 
-Créer un environnement virtuel :
+Générer la clé de signature JWT et les certificats (dossier `certs/`, exclu du dépôt) :
+
+```bash
+bash tests/lab9/gen_certs.sh certs
+```
+
+Lancer AUTH avec sa base et Kafka :
+
+```bash
+docker compose up -d --build
+```
+
+Ou avec l'image publiée : `docker pull hibahypen1/auth-service:3.1`.
+
+En local (Git Bash sous Windows), avec une base PostgreSQL disponible :
 
 ```bash
 python -m venv .venv
-```
-
-Installer les dépendances (Git Bash sur Windows) :
-
-```bash
 ./.venv/Scripts/python.exe -m pip install -r requirements.txt
-```
-
-Créer un fichier `.env` à partir de `.env.example` et remplacer la valeur de `AUTH_JWT_SECRET` par une clé secrète générée de manière sécurisée.
-
-Lancer le serveur :
-
-```bash
-./.venv/Scripts/python.exe -m uvicorn main:app --reload --port 8081
+cp .env.example .env
+./.venv/Scripts/python.exe serve.py
 ```
 
 Documentation API : http://localhost:8081/docs
 
 ## Endpoints REST
 
-| Méthode | Endpoint | Description |
-|---|---|---|
-| POST | `/api/auth/register` | Inscription |
-| POST | `/api/auth/login` | Connexion et génération JWT |
-| GET | `/api/auth/me` | Profil de l'utilisateur connecté |
-| POST | `/api/auth/logout` | Révocation du JWT |
+| Méthode | Endpoint | Accès | Description |
+|---|---|---|---|
+| POST | `/api/auth/register` | public | Inscription |
+| POST | `/api/auth/login` | public | Connexion et émission du JWT |
+| POST | `/api/auth/logout` | public | Révocation du JWT |
+| GET | `/api/auth/me` | authentifié | Profil de l'utilisateur connecté |
+| GET | `/api/auth/users` | `ADMIN` | Liste des utilisateurs |
+| PATCH | `/api/auth/users/{id}/role` | `ADMIN` | Changement de rôle |
+| POST | `/api/auth/oauth/clients` | `ADMIN` | Enregistrement d'un partenaire OAuth 2.0 |
+| POST | `/api/auth/oauth/token` | client OAuth | Token Client Credentials |
+| GET | `/.well-known/jwks.json` | public | Clé publique de vérification des JWT |
+| GET | `/` | public | État du service |
 
 ## Communication avec React
 
-Le frontend React est configuré avec `AUTH: "rest"` dans `src/config/backend.js` et communique avec le microservice sur le port 8081.
-
-Le frontend utilise les API REST pour les opérations d'authentification et transmet le JWT dans l'en-tête Authorization pour les requêtes protégées.
+Le frontend React (`AUTH: "rest"` dans `src/config/backend.js`) passe par le Gateway. Il conserve la session renvoyée par le login et transmet le JWT dans l'en-tête `Authorization: Bearer` de chaque requête protégée.
 
 ## Sécurité
 
 - Mots de passe hachés avec Argon2
-- Tokens JWT signés et expirables
+- JWT signés en RS256, valides 15 minutes ; clé privée détenue par AUTH seul
 - Révocation des tokens lors de la déconnexion
-- Configuration CORS pour le frontend React
-- Secrets exclus du dépôt Git
+- Rôles `CUSTOMER` et `ADMIN`, scopes OAuth 2.0 pour les partenaires
+- mTLS possible entre les services internes et AUTH
+- Clés, certificats et secrets exclus du dépôt Git
 
 ## Tests
 
-Les scénarios à vérifier sont l'inscription, la connexion, la récupération du profil, la déconnexion, le refus des identifiants incorrects et le refus des emails déjà enregistrés.
-
+Les scripts et les sorties de chaque lab sont dans `tests/` (`tests/lab7/`, `tests/lab8/`, `tests/lab9/` et les fichiers `*.log` des LAB 4 à 6). Les sections suivantes présentent le travail et les résultats, lab par lab.
 
 ## LAB 4 — Kafka Event Streaming
 
 - `events.py` : le Producer `confluent-kafka` publie `UserRegistered`, `UserLoggedIn` et `UserLoggedOut` sur le topic `auth-events` (3 partitions, rétention 7 jours).
-- `analytics_consumer.py` : Consumer de démonstration avec commit manuel des offsets et replay par un nouveau groupe.
+- `tests/lab4/analytics_consumer.py` : Consumer de démonstration avec commit manuel des offsets et replay par un nouveau groupe. C'est un outil de test : il ne fait pas partie de l'image d'AUTH.
 
 ## LAB 5 — API Gateway et Service Discovery
 
-- `gateway/` : Gateway personnel de test avec routage statique. Il n'est pas utilisé dans l'architecture finale : le Gateway commun se trouve dans `gateway-service` du dépôt collectif `msoa-ecommerce-backend`.
+- Gateway personnel de test avec routage statique (branche `lab5-gateway-discovery`). Il ne fait pas partie de l'architecture finale : le Gateway commun se trouve dans `gateway-service` du dépôt collectif `msoa-ecommerce-backend`.
 - AUTH est intégré au Gateway collectif et à son Service Registry sous le nom `auth-service`. Via le Gateway, les URL prennent la forme `/auth/api/auth/...` ; le contrat REST d'AUTH ne change pas.
 - Externalized Configuration : JWT, durée du token, base de données, CORS, Kafka et adresse du Registry sont lus depuis `.env` (voir `.env.example`). L'auto-enregistrement au Registry est optionnel (`REGISTRY_URL`, `SERVICE_ADDRESS`).
 - Résultats (`tests/`) :
@@ -100,7 +132,7 @@ Les scénarios à vérifier sont l'inscription, la connexion, la récupération 
 | 4a. Runtime | Python 3.13. Dépendances (`requirements.txt`, versions figées) : FastAPI, Uvicorn, PyJWT, pwdlib/Argon2, python-dotenv, email-validator, confluent-kafka. Infrastructure : un broker Kafka |
 | 4b. Image de base | `python:3.13-slim` : même version qu'en développement, environ 4 à 5 fois plus légère que `python:3.13`, et basée sur Debian/glibc. On évite Alpine (musl) : les wheels précompilés de `confluent-kafka` (librdkafka) et d'`argon2-cffi` sont prévus pour glibc, et sous Alpine il faudrait tout compiler |
 | 4c | `FROM python:3.13-slim` |
-| 5a. Fichiers nécessaires | `main.py`, `events.py`, `requirements.txt` (et `analytics_consumer.py`, outil de démonstration) |
+| 5a. Fichiers nécessaires | `main.py`, `events.py`, `requirements.txt` (et `analytics_consumer.py`, outil de démonstration, retiré de l'image dans la version finale 3.1) |
 | 5b. `.dockerignore` | `.env` (secret JWT : ne doit jamais se retrouver dans une image publiée sur Docker Hub), `auth.db` (données locales, qui vivent dans un volume), `.venv` (binaires Windows, inutilisables sous Linux et volumineux), `__pycache__`, `tests/`, `.git`. Un contexte de build plus petit donne un build plus rapide et une image sans fuite de données |
 | 5c | `WORKDIR /app` |
 | 6a | `pip install --no-cache-dir -r requirements.txt` |
@@ -318,14 +350,14 @@ En cas de défaut, on revient à l'étape 1 en mettant le poids de v2.0 à 0.
 
 | Problème | Emplacement |
 |---|---|
-| 1. PostgreSQL pour AUTH | `main.py`, `migrate_sqlite_to_postgres.py`, `Dockerfile`, `compose.lab8.yaml` |
-| 2. Saga (transactions distribuées) | `saga-orchestrator/` |
-| 3. CQRS et tableau de bord | `dashboard-service/` |
-| Tests et résultats | `tests/lab8/` (script `run_lab8.sh` et sorties `*.log`) |
+| 1. PostgreSQL pour AUTH | `main.py`, `migrate_sqlite_to_postgres.py`, `Dockerfile`, `compose.yaml` |
+| 2. Saga (transactions distribuées) | dépôt [order-saga-orchestrator](https://github.com/hibahypen/order-saga-orchestrator) |
+| 3. CQRS et tableau de bord | dépôt [dashboard-service](https://github.com/hibahypen/dashboard-service) |
+| Tests et résultats | `tests/lab8/` (sorties `*.log`) |
 
 Images Docker Hub : `hibahypen1/auth-service:2.0`, `hibahypen1/order-saga-orchestrator:1.0`, `hibahypen1/dashboard-service:1.0`.
 
-Lancement complet : `docker compose -f compose.lab8.yaml up -d --build` (le secret JWT est lu dans `.env`).
+Les tests d'intégration de ce lab (AUTH, Saga, Dashboard et participants de test réunis dans `compose.lab8.yaml`) se trouvent dans la branche `lab8-data-management`. La Saga et le Dashboard sont des microservices distincts, chacun dans son dépôt.
 
 ### Problème 1 — Nouvelle technologie de base de données
 
@@ -384,7 +416,7 @@ docker pull postgres:16
 docker run -d --name auth-db -e POSTGRES_DB=auth_db -e POSTGRES_USER=auth \
   -e POSTGRES_PASSWORD=<mot de passe> -v auth_pgdata:/var/lib/postgresql/data postgres:16
 ```
-Le service `auth-db` de `compose.lab8.yaml` fait la même chose : volume nommé `auth_pgdata` monté sur `/var/lib/postgresql/data`, avec un healthcheck `pg_isready`. Après suppression puis recréation du conteneur, les 2 utilisateurs migrés sont toujours présents.
+Le service `auth-db` de `compose.yaml` fait la même chose : volume nommé `auth_pgdata` monté sur `/var/lib/postgresql/data`, avec un healthcheck `pg_isready`. Après suppression puis recréation du conteneur, les 2 utilisateurs migrés sont toujours présents.
 
 **7. Migration des données** : `migrate_sqlite_to_postgres.py`.
 - Il lit `users` et `revoked_tokens` dans `auth.db` et crée les tables PostgreSQL si besoin.
@@ -392,7 +424,7 @@ Le service `auth-db` de `compose.lab8.yaml` fait la même chose : volume nommé 
 - Il vérifie ensuite que chaque utilisateur SQLite est présent dans PostgreSQL.
 - On peut le relancer sans créer de doublons (`ON CONFLICT DO NOTHING`).
 
-Commande : `docker compose -f compose.lab8.yaml run --rm auth-migrate`.
+Commande : `docker compose --profile migration run --rm auth-migrate`.
 
 Résultat : 2 utilisateurs et 1 token révoqué migrés, identiques à la source. Les hachages Argon2 sont copiés tels quels, donc les anciens mots de passe restent valides : `testkafka01@example.com` se connecte après la migration.
 
@@ -441,14 +473,14 @@ En chorégraphie, chaque service devrait écouter les événements des autres et
 
 Le compromis : l'orchestrateur est un composant de plus. Son état est persisté dans PostgreSQL pour qu'il puisse être relancé ou répliqué.
 
-**11. Implémentation** (`saga-orchestrator/main.py`) : `POST /api/sagas/place-order`, avec le JWT du client.
+**11. Implémentation** (dépôt [order-saga-orchestrator](https://github.com/hibahypen/order-saga-orchestrator)) : `POST /api/sagas/place-order`, avec le JWT du client.
 - Étapes : `VERIFY_USER` (Auth), `CREATE_ORDER` (Orders), `PROCESS_PAYMENT` (Payments), `CREATE_SHIPMENT` (Shipping).
 - En cas d'échec, les étapes déjà validées sont compensées dans l'ordre inverse, avec 3 tentatives par compensation.
 - Chaque exécution et chaque compensation sont enregistrées dans `saga_db`.
 - Un événement `OrderSagaCompleted` ou `OrderSagaFailed` est publié sur Kafka.
 - Consultation : `GET /api/sagas/{id}` et `GET /api/sagas`.
 
-Les adresses des participants viennent de l'environnement (`ORDERS_URL`, `PAYMENTS_URL`, `SHIPPING_URL`). Pour le test, ces variables pointent vers des participants qui reproduisent les contrats REST d'Orders, Payments et Shipping (`tests/lab8/participants/`). En déploiement d'équipe, il suffit de les faire pointer vers les vrais services.
+Les adresses des participants viennent de l'environnement (`ORDERS_URL`, `PAYMENTS_URL`, `SHIPPING_URL`). Pour le test, ces variables pointent vers des participants qui reproduisent les contrats REST d'Orders, Payments et Shipping (branche `lab8-data-management`). En déploiement d'équipe, il suffit de les faire pointer vers les vrais services.
 
 Résultats (`tests/lab8/03_saga.log`) :
 
@@ -490,7 +522,7 @@ Résultats (`tests/lab8/03_saga.log`) :
 
   Limite connue : si Kafka est indisponible au moment du commit, l'événement est perdu. Le pattern Transactional Outbox y répondrait, en enregistrant l'événement dans la même transaction et en le publiant ensuite.
 
-**14. Service `dashboard-service`**
+**14. Service `dashboard-service`** (dépôt [dashboard-service](https://github.com/hibahypen/dashboard-service))
 - a. **Read Model :** base PostgreSQL `dashboard_db`, avec les tables :
   - `users_view`, `orders_view`, `shipments_view`, `products_view` ;
   - `processed_events`, pour ne jamais compter deux fois un événement.
@@ -519,16 +551,16 @@ L'utilisateur migré au Problème 1 apparaît dans les connexions mais pas dans 
 | Problème | Emplacement |
 |---|---|
 | 1. Mise à l'échelle automatique | `k8s/hpa.yaml`, `k8s/deployment.yaml`, `k8s/postgres.yaml`, `k8s/load-generator.yaml` |
-| 2. JWT | `main.py` (émission RS256, JWKS, rôles), `security/jwt_guard.py` (validation locale), `gateway/main.py` |
-| 3. mTLS | `serve.py`, `compose.lab9.yaml`, `tests/lab9/gen_certs.sh` |
+| 2. JWT | `main.py` (émission RS256, JWKS, rôles) ; validation locale et Gateway : branche `lab9-resilience-security` |
+| 3. mTLS | `serve.py`, `tests/lab9/gen_certs.sh` ; pile de test : branche `lab9-resilience-security` |
 | 4. OAuth 2.0 | `main.py` (`/api/auth/oauth/clients`, `/api/auth/oauth/token`) |
 | Tests et résultats | `tests/lab9/` (scripts et sorties `*.log`) |
 
-Image Docker Hub : `hibahypen1/auth-service:3.0`.
+Image Docker Hub : `hibahypen1/auth-service:3.0` (version finale : `3.1`, identique sans l'outil de démonstration du LAB 4).
 
 Les clés et certificats sont générés en local et ne sont jamais versionnés :
 - génération : `bash tests/lab9/gen_certs.sh certs` (le dossier `certs/` est dans `.gitignore`) ;
-- lancement des Problèmes 2 à 4 : `docker compose -f compose.lab9.yaml up -d --build` ;
+- Problèmes 2 à 4 : pile de test `compose.lab9.yaml` (AUTH, Gateway et participants), dans la branche `lab9-resilience-security` ;
 - Problème 1 : `bash tests/lab9/run_problem1.sh`.
 
 ### Problème 1 — Adaptation aux variations de charge
@@ -671,11 +703,11 @@ validite: 900 secondes
   - il vérifie le JWT sur toutes les routes sauf les routes publiques (login, register, logout, token OAuth, lecture du catalogue) ;
   - il transmet l'en-tête `Authorization` intact ;
   - les adresses des services viennent de `GATEWAY_ROUTES`.
-- **Microservices :** `security/jwt_guard.py` est le module commun à intégrer dans chaque service.
+- **Microservices :** `security/jwt_guard.py` (branche `lab9-resilience-security`, configuration partagée de l'équipe) est le module commun à intégrer dans chaque service.
   - Il télécharge une fois la clé publique d'AUTH et la garde en cache. Un `kid` inconnu déclenche un nouveau téléchargement, ce qui gère la rotation de clé.
   - Il fournit `current_claims`, `require_role(...)` et `require_scope(...)`.
   - Il n'appelle jamais AUTH pour valider une requête.
-- **Démonstration :** dans le test, il est intégré à des participants qui reproduisent les endpoints sensibles d'Orders, Catalog, Payments et Inventory (`tests/lab9/participants/`).
+- **Démonstration :** dans le test, il est intégré à des participants qui reproduisent les endpoints sensibles d'Orders, Catalog, Payments et Inventory (branche `lab9-resilience-security`).
 
 **7. Résultats** (`tests/lab9/21_jwt.log`, 62/62)
 
@@ -718,7 +750,7 @@ Pour le cas de l'audit (Shipping qui se fait passer pour Orders auprès de Payme
 - `serve.py` démarre AUTH en HTTPS sur le port 8443 avec `ssl_cert_reqs=CERT_REQUIRED`. Un client sans certificat signé par la CA interne est refusé pendant la poignée de main TLS, avant d'atteindre l'application.
 - Le Gateway présente son certificat `api-gateway` pour toutes ses requêtes vers AUTH.
 - Le service participant présente `orders-service` pour récupérer la clé publique.
-- Dans `compose.lab9.yaml`, chaque conteneur ne reçoit que ses propres fichiers, sous forme de secrets en lecture seule. Aucun ne reçoit la clé de la CA.
+- Dans `compose.lab9.yaml` (branche `lab9-resilience-security`), chaque conteneur ne reçoit que ses propres fichiers, sous forme de secrets en lecture seule. Aucun ne reçoit la clé de la CA.
 
 **10. Résultats** (`tests/lab9/22_mtls.log`)
 
@@ -782,6 +814,6 @@ Résultats (`tests/lab9/23_oauth.log`, 31/31) :
 Les mêmes refus s'appliquent en accès direct, sans le Gateway. Un `CUSTOMER` ne peut pas enregistrer de client OAuth (**403**).
 
 ### Remarques
-- **Participants de test :** Orders, Catalog, Payments et Inventory sont représentés par des participants qui reproduisent les endpoints concernés (`tests/lab9/participants/`). Pour sécuriser les vrais services de l'équipe, il suffit d'y intégrer `security/jwt_guard.py` et de configurer `JWT_JWKS_URL`.
+- **Participants de test :** Orders, Catalog, Payments et Inventory sont représentés par des participants qui reproduisent les endpoints concernés (branche `lab9-resilience-security`). Pour sécuriser les vrais services de l'équipe, il suffit d'y intégrer `security/jwt_guard.py` et de configurer `JWT_JWKS_URL`.
 - **Kafka :** il n'est pas déployé dans ces deux environnements de test, donc la publication d'événements y est désactivée (`AUTH_EVENTS_ENABLED=false`). Le comportement par défaut reste inchangé.
 - **Cluster :** le Problème 1 tourne sur un cluster local à un nœud, créé avec kind (`tests/lab9/09_cluster.log`).

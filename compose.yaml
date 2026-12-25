@@ -1,0 +1,102 @@
+# ==========================================================
+# Microservice AUTH : service, base PostgreSQL et Kafka
+# ==========================================================
+# Prerequis : bash tests/lab9/gen_certs.sh certs   (cle JWT, hors depot)
+# Lancement : docker compose up -d --build
+# Migration de l'ancienne base SQLite (LAB 8) :
+#   docker compose --profile migration run --rm auth-migrate
+services:
+
+  auth-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-auth_pwd}
+    volumes:
+      - auth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth -d auth_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for t in auth-events; do
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists
+        --topic $$t --partitions 3 --replication-factor 1 --config retention.ms=604800000 || exit 1;
+        done
+    restart: "no"
+
+
+  auth-service:
+    build: .
+    image: hibahypen1/auth-service:3.1
+    environment:
+      DATABASE_URL: postgresql://auth:${AUTH_DB_PASSWORD:-auth_pwd}@auth-db:5432/auth_db
+      AUTH_JWT_PRIVATE_KEY_FILE: /run/secrets/jwt_private_key
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      AUTH_KAFKA_TOPIC: auth-events
+      REGISTRY_URL: ${REGISTRY_URL:-}
+      SERVICE_ADDRESS: ${SERVICE_ADDRESS:-}
+    secrets:
+      - jwt_private_key
+    ports:
+      - "${AUTH_PORT:-8081}:8081"
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  auth-migrate:
+    image: hibahypen1/auth-service:3.1
+    profiles: ["migration"]
+    command: ["python", "migrate_sqlite_to_postgres.py"]
+    environment:
+      DATABASE_URL: postgresql://auth:${AUTH_DB_PASSWORD:-auth_pwd}@auth-db:5432/auth_db
+      SQLITE_PATH: /legacy/auth.db
+    volumes:
+      - ./auth.db:/legacy/auth.db:ro
+    depends_on:
+      auth-db:
+        condition: service_healthy
+
+secrets:
+  jwt_private_key:
+    file: ./certs/jwt_private.pem
+
+volumes:
+  auth_pgdata:
+  kafka_data:
